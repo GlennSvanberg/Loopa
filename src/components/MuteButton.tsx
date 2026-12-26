@@ -42,7 +42,7 @@ export function MuteButton({ compact = false }: { compact?: boolean }) {
     return (
       <button
         type="button"
-        className="pointer-events-auto grid h-6 w-6 place-items-center rounded-full text-[#1c1712]"
+        className="pointer-events-auto grid h-6 w-6 place-items-center rounded-full text-[#0f172a]"
         data-testid="mute-button"
         aria-label={muted ? "Ljud av" : "Ljud på"}
         onClick={toggle}

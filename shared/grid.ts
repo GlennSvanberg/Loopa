@@ -144,7 +144,7 @@ export function captureLoop(
 ): number {
   for (const cell of trail) {
     territory[cell] = playerId;
-    trailOwner[cell] = 0;
+    if (trailOwner[cell] === playerId) trailOwner[cell] = 0;
   }
 
   const total = size * size;

@@ -13,6 +13,7 @@ interface LoopaDebug {
   getSnapshot: () => unknown;
   setAngle: (angle: number) => void;
   start: () => void;
+  frames?: number;
 }
 
 interface Window {

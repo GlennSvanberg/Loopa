@@ -81,7 +81,13 @@ export function clearOwner(territory: Uint8Array, owner: number): void {
   }
 }
 
-/** Bresenham cells from (x0,y0) to (x1,y1), inclusive. */
+function pushCell(cells: Array<[number, number]>, x: number, y: number) {
+  const last = cells[cells.length - 1];
+  if (last && last[0] === x && last[1] === y) return;
+  cells.push([x, y]);
+}
+
+/** 4-connected supercover cells from (x0,y0) to (x1,y1), inclusive. */
 export function rasterLine(x0: number, y0: number, x1: number, y1: number): Array<[number, number]> {
   const cells: Array<[number, number]> = [];
   let x = x0;
@@ -91,20 +97,39 @@ export function rasterLine(x0: number, y0: number, x1: number, y1: number): Arra
   const sx = x0 < x1 ? 1 : -1;
   const sy = y0 < y1 ? 1 : -1;
   let err = dx - dy;
-  for (;;) {
-    cells.push([x, y]);
-    if (x === x1 && y === y1) break;
+  pushCell(cells, x, y);
+  while (x !== x1 || y !== y1) {
     const e2 = 2 * err;
-    if (e2 > -dy) {
+    const stepX = e2 > -dy;
+    const stepY = e2 < dx;
+    if (stepX && stepY) {
+      // Bridge the diagonal so a 4-way flood fill cannot leak through the corner.
+      pushCell(cells, x + sx, y);
+      x += sx;
+      err -= dy;
+      y += sy;
+      err += dx;
+      pushCell(cells, x, y);
+    } else if (stepX) {
       err -= dy;
       x += sx;
-    }
-    if (e2 < dx) {
+      pushCell(cells, x, y);
+    } else {
       err += dx;
       y += sy;
+      pushCell(cells, x, y);
     }
   }
   return cells;
+}
+
+export function isFourConnected(cells: Array<[number, number]>): boolean {
+  for (let i = 1; i < cells.length; i++) {
+    const dx = Math.abs(cells[i][0] - cells[i - 1][0]);
+    const dy = Math.abs(cells[i][1] - cells[i - 1][1]);
+    if (dx + dy !== 1) return false;
+  }
+  return true;
 }
 
 export function captureLoop(
@@ -140,6 +165,8 @@ export function captureLoop(
     qt++;
   };
 
+  // Virtual 1-cell outside border: every square-edge cell and every cell
+  // outside the circular arena that this player does not own.
   for (let i = 0; i < size; i++) {
     tryEnqueue(i, 0);
     tryEnqueue(i, size - 1);
@@ -151,6 +178,18 @@ export function captureLoop(
       if (!insideArena(size, x, y, arenaCx, arenaCy, arenaRadius)) {
         tryEnqueue(x, y);
       }
+    }
+  }
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (!insideArena(size, x, y, arenaCx, arenaCy, arenaRadius)) continue;
+      if (territory[idx(size, x, y)] === playerId) continue;
+      const touchesOutside =
+        !insideArena(size, x + 1, y, arenaCx, arenaCy, arenaRadius) ||
+        !insideArena(size, x - 1, y, arenaCx, arenaCy, arenaRadius) ||
+        !insideArena(size, x, y + 1, arenaCx, arenaCy, arenaRadius) ||
+        !insideArena(size, x, y - 1, arenaCx, arenaCy, arenaRadius);
+      if (touchesOutside) tryEnqueue(x, y);
     }
   }
 

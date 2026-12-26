@@ -13,12 +13,38 @@ import {
   type Camera,
   type Particle,
 } from "../render";
+import { interpolateSnapshots } from "../interpolate";
 import { LocalSession, NetSession, wsBase, type SessionView } from "../session";
 import { DEFAULT_SETTINGS, PLAYER_COLORS, type LobbySettings } from "../../shared/types";
 import { isValidRoomCode, normalizeRoomCode } from "../../shared/rooms";
 
 function isPhone() {
   return window.matchMedia("(max-width: 820px), (pointer: coarse)").matches;
+}
+
+function deathReasonText(player: {
+  deathReason?: string | null;
+  killedByName?: string | null;
+}): string {
+  if (player.deathReason === "cut") return `Klippt av ${player.killedByName ?? "någon"}`;
+  if (player.deathReason === "self") return "Körde på ditt eget streck";
+  if (player.deathReason === "wall") return "Körde in i väggen";
+  if (player.deathReason === "head_on") return "Krockade med en annan spelare";
+  if (player.deathReason === "wiped") return "Hela ditt område togs";
+  return "Du åkte ut";
+}
+
+function killFeedText(event: {
+  reason: string;
+  killerName: string;
+  victimName: string;
+}): string {
+  if (event.reason === "cut") return `${event.killerName} klippte ${event.victimName}`;
+  if (event.reason === "self") return `${event.victimName} körde på sitt eget streck`;
+  if (event.reason === "wall") return `${event.victimName} körde in i väggen`;
+  if (event.reason === "head_on") return `${event.victimName} krockade`;
+  if (event.reason === "wiped") return `${event.victimName} förlorade hela området`;
+  return `${event.victimName} åkte ut`;
 }
 
 export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolean }) {
@@ -31,6 +57,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
   const [mapOnPhone, setMapOnPhone] = useState(false);
   const [thumb, setThumb] = useState<{ x: number; y: number } | null>(null);
   const sessionRef = useRef<LocalSession | NetSession | null>(null);
+  const viewRef = useRef<SessionView | null>(null);
   const steerRef = useRef(createSteer());
   const camRef = useRef<Camera>({ x: 48, y: 48, zoom: 18 });
   const particlesRef = useRef<Particle[]>([]);
@@ -61,7 +88,10 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
       session.connect();
     }
     sessionRef.current = session;
-    const unsub = session.subscribe(setView);
+    const unsub = session.subscribe((next) => {
+      viewRef.current = next;
+      setView(next);
+    });
     return () => {
       unsub();
       session.dispose();
@@ -97,8 +127,11 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       const canvas = canvasRef.current;
-      const snap = view?.snapshot;
-      if (canvas && snap) {
+      const session = sessionRef.current;
+      const live = viewRef.current;
+      const curr = session?.render.curr ?? live?.snapshot ?? null;
+      if (canvas && curr && live) {
+        const snap = interpolateSnapshots(session?.render.prev ?? null, curr, session?.render.arrivedAt ?? now, now);
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         const rect = canvas.getBoundingClientRect();
         if (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(rect.height * dpr)) {
@@ -108,35 +141,41 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
         const ctx = canvas.getContext("2d")!;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         const overview = tv || mapOnPhone;
-        const you = snap.players.find((p) => p.id === view.you);
+        const you = snap.players.find((p) => p.id === live.you);
         if (overview) {
           camRef.current.x = snap.arenaCx;
           camRef.current.y = snap.arenaCy;
           const fit = Math.min(rect.width, rect.height) / (snap.arenaRadius * 2.35);
           camRef.current.zoom = fit;
         } else if (you) {
-          followCamera(camRef.current, you.x, you.y, Math.max(14, Math.min(rect.width, rect.height) / 22));
+          followCamera(
+            camRef.current,
+            you.x,
+            you.y,
+            Math.max(10, Math.min(rect.width, rect.height) / 22) * (128 / snap.gridSize),
+          );
         }
 
-        if (snap.killFeed.length > lastKills.current) {
-          const k = snap.killFeed[0];
-          const victim = snap.players.find((p) => p.id === k.victimId);
-          burst(particlesRef.current, victim?.x ?? snap.arenaCx, victim?.y ?? snap.arenaCy, victim?.color ?? "#1c1712");
-          if (k.victimId === view.you) {
+        if (curr.killFeed.length > lastKills.current) {
+          const k = curr.killFeed[0];
+          const victim = curr.players.find((p) => p.id === k.victimId);
+          burst(particlesRef.current, victim?.x ?? curr.arenaCx, victim?.y ?? curr.arenaCy, victim?.color ?? "#1c1712");
+          if (k.victimId === live.you) {
             sfx.die();
             navigator.vibrate?.(40);
           } else sfx.kill();
         }
-        lastKills.current = snap.killFeed.length;
+        lastKills.current = curr.killFeed.length;
 
-        if (you && you.pct > lastPct.current + 0.4) {
+        const liveYou = curr.players.find((p) => p.id === live.you);
+        if (liveYou && liveYou.pct > lastPct.current + 0.4) {
           sfx.capture();
           navigator.vibrate?.(18);
         }
-        if (you) lastPct.current = you.pct;
+        if (liveYou) lastPct.current = liveYou.pct;
 
         stepParticles(particlesRef.current, dt);
-        drawGame(ctx, snap, camRef.current, particlesRef.current, view.you, overview);
+        drawGame(ctx, snap, camRef.current, particlesRef.current, live.you, overview);
 
         const youScreen = you
           ? {
@@ -145,21 +184,27 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
             }
           : null;
         const angle = angleFromSteer(steerRef.current, youScreen);
-        if (angle !== null && view.phase === "playing") {
+        if (angle !== null && live.phase === "playing") {
           sessionRef.current?.sendAngle(angle);
         }
 
-        window.__loopa = {
-          getSnapshot: () => snap,
+        const loopa = window.__loopa ?? {
+          getSnapshot: () => curr,
           setAngle: (a: number) => sessionRef.current?.sendAngle(a),
           start: () => sessionRef.current?.start(),
+          frames: 0,
         };
+        loopa.getSnapshot = () => curr;
+        loopa.setAngle = (a: number) => sessionRef.current?.sendAngle(a);
+        loopa.start = () => sessionRef.current?.start();
+        loopa.frames = (loopa.frames ?? 0) + 1;
+        window.__loopa = loopa;
       }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [view, tv, mapOnPhone]);
+  }, [tv, mapOnPhone]);
 
   if (!solo && !wsBase()) {
     return (
@@ -229,32 +274,39 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
               onPointerDown={(e) => {
                 if (joystickMode) return;
                 const r = e.currentTarget.getBoundingClientRect();
-                if (window.matchMedia("(pointer: coarse)").matches) {
+                const coarse = e.pointerType === "touch" || window.matchMedia("(pointer: coarse)").matches;
+                if (coarse) {
                   (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
                   steerRef.current.pointer = { x: e.clientX, y: e.clientY };
                   steerRef.current.joy = { x: 0, y: 0 };
                   setThumb({ x: e.clientX - r.left, y: e.clientY - r.top });
                 } else {
+                  steerRef.current.joy = null;
                   steerRef.current.pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
                 }
               }}
               onPointerMove={(e) => {
                 if (joystickMode) return;
                 const r = e.currentTarget.getBoundingClientRect();
-                if (window.matchMedia("(pointer: coarse)").matches && steerRef.current.pointer) {
+                const coarse = e.pointerType === "touch" || window.matchMedia("(pointer: coarse)").matches;
+                if (coarse && steerRef.current.pointer) {
                   const dx = e.clientX - steerRef.current.pointer.x;
                   const dy = e.clientY - steerRef.current.pointer.y;
                   const mag = Math.hypot(dx, dy) || 1;
                   steerRef.current.joy = { x: dx / Math.max(36, mag), y: dy / Math.max(36, mag) };
                   setThumb({ x: e.clientX - r.left, y: e.clientY - r.top });
-                } else {
+                } else if (!coarse) {
+                  steerRef.current.joy = null;
                   steerRef.current.pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
                 }
               }}
-              onPointerUp={() => {
-                steerRef.current.pointer = null;
-                steerRef.current.joy = null;
-                setThumb(null);
+              onPointerUp={(e) => {
+                const coarse = e.pointerType === "touch" || window.matchMedia("(pointer: coarse)").matches;
+                if (coarse) {
+                  steerRef.current.pointer = null;
+                  steerRef.current.joy = null;
+                  setThumb(null);
+                }
               }}
               onPointerCancel={() => {
                 steerRef.current.pointer = null;
@@ -296,10 +348,28 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
             >
               <div>
                 <p className="font-[Outfit] text-4xl font-extrabold">Du åkte ut</p>
+                <p className="mt-2 text-lg font-extrabold" data-testid="death-reason">
+                  {deathReasonText(you)}
+                </p>
                 <p className="mt-2 text-lg font-extrabold">
                   {you.respawnInMs > 0 ? `Tillbaka om ${Math.ceil(you.respawnInMs / 1000)}s` : "Väntar på rundan"}
                 </p>
               </div>
+            </div>
+          )}
+
+          {!joystickMode && you && !you.alive && view.phase === "playing" && (
+            <div
+              className="absolute inset-x-4 top-20 z-20 mx-auto max-w-md rounded-2xl border-2 border-[#1c1712] bg-[#fffaf0] p-4 text-center"
+              data-testid="death-overlay"
+            >
+              <p className="font-[Outfit] text-2xl font-extrabold">Du åkte ut</p>
+              <p className="mt-1 text-base font-extrabold" data-testid="death-reason">
+                {deathReasonText(you)}
+              </p>
+              <p className="mt-1 text-sm font-extrabold">
+                {you.respawnInMs > 0 ? `Tillbaka om ${Math.ceil(you.respawnInMs / 1000)}s` : "Väntar på rundan"}
+              </p>
             </div>
           )}
 
@@ -573,7 +643,7 @@ function Hud({
         <div className="hud absolute bottom-3 left-3 z-10 max-w-xs p-3" data-testid="kill-feed">
           {snap.killFeed.slice(0, 4).map((k, i) => (
             <p key={`${k.tick}-${i}`} className="text-sm font-extrabold">
-              {k.reason === "trail" ? `${k.killerName} klippte ${k.victimName}` : `${k.victimName} åkte ut`}
+              {killFeedText(k)}
             </p>
           ))}
         </div>

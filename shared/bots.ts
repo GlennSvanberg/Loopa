@@ -17,9 +17,13 @@ export function chooseBotAngle(game: GameState, bot: SimPlayer, difficulty: BotD
   const prey = nearestTrailPrey(game, bot);
   const home = nearestHomeCell(game, bot);
 
-  const huntRange = difficulty === "easy" ? 7 : difficulty === "normal" ? 12 : 18;
-  const fleeRange = difficulty === "easy" ? 5 : difficulty === "normal" ? 7 : 9;
-  const loopOut = difficulty === "easy" ? 6 : difficulty === "normal" ? 8 : 10;
+  const scale = game.size / 128;
+  const huntRange = (difficulty === "easy" ? 7 : difficulty === "normal" ? 12 : 18) * scale;
+  const fleeRange = (difficulty === "easy" ? 5 : difficulty === "normal" ? 7 : 9) * scale;
+  const loopOut = Math.max(
+    (difficulty === "easy" ? 6 : difficulty === "normal" ? 8 : 10) * scale,
+    game.homeRadius + 3.2,
+  );
 
   if (bot.outside && threat && threat.dist < fleeRange && home) {
     bot.botMemory.mode = "flee";
@@ -128,7 +132,7 @@ function nearestTrailPrey(
 function nearestHomeCell(game: GameState, bot: SimPlayer): { x: number; y: number } | null {
   let best: { x: number; y: number } | null = null;
   let bestD = Infinity;
-  const radius = 18;
+  const radius = 18 * (game.size / 128);
   const minX = Math.max(0, Math.floor(bot.x - radius));
   const maxX = Math.min(game.size - 1, Math.ceil(bot.x + radius));
   const minY = Math.max(0, Math.floor(bot.y - radius));
@@ -159,7 +163,7 @@ function nearestHomeCell(game: GameState, bot: SimPlayer): { x: number; y: numbe
 }
 
 function wallAvoid(game: GameState, bot: SimPlayer): number | null {
-  const look = 3.2;
+  const look = Math.max(3.2, 3.2 * (game.size / 128));
   const nx = bot.x + Math.cos(bot.angle) * look;
   const ny = bot.y + Math.sin(bot.angle) * look;
   const dx = nx - game.arenaCx;

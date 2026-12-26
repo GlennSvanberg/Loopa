@@ -4,6 +4,7 @@ export type RoundMode = "timed" | "elimination";
 export type BotDifficulty = "easy" | "normal" | "mean";
 export type GamePhase = "lobby" | "playing" | "ended";
 export type ClientRole = "player" | "tv" | "joystick";
+export type DeathReason = "cut" | "self" | "wall" | "head_on" | "wiped";
 
 export interface LobbySettings {
   mode: RoundMode;
@@ -27,7 +28,7 @@ export interface KillEvent {
   killerName: string;
   victimId: number;
   victimName: string;
-  reason: "trail" | "self" | "wall";
+  reason: DeathReason;
 }
 
 export interface PublicPlayer {
@@ -45,6 +46,8 @@ export interface PublicPlayer {
   outside: boolean;
   respawnInMs: number;
   trailPath: Array<{ x: number; y: number }>;
+  deathReason: DeathReason | null;
+  killedByName: string | null;
 }
 
 export interface GameSnapshot {

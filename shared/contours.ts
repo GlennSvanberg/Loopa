@@ -7,19 +7,11 @@ export interface ContourOptions {
   smoothIterations?: number;
 }
 
-const DEFAULT_SMOOTH = 4;
+const DEFAULT_SMOOTH = 3;
+const ISO = 0.5;
 
 function keyOf(p: Point): string {
   return `${Math.round(p.x * 2000)}:${Math.round(p.y * 2000)}`;
-}
-
-function occupied(territory: Uint8Array, size: number, owner: number, x: number, y: number): boolean {
-  if (x < 0 || y < 0 || x >= size || y >= size) return false;
-  return territory[y * size + x] === owner;
-}
-
-function midpoint(ax: number, ay: number, bx: number, by: number): Point {
-  return { x: (ax + bx) / 2, y: (ay + by) / 2 };
 }
 
 export function chaikinSmooth(loop: Point[], iterations: number): Point[] {
@@ -84,28 +76,85 @@ function stitchLoops(segments: Array<[Point, Point]>): Point[][] {
   return loops;
 }
 
+function buildField(territory: Uint8Array, size: number, owner: number): Float32Array {
+  const field = new Float32Array(size * size);
+  for (let i = 0; i < territory.length; i++) {
+    field[i] = territory[i] === owner ? 1 : 0;
+  }
+  return field;
+}
+
+function blurField(field: Float32Array, size: number): Float32Array {
+  const tmp = new Float32Array(field.length);
+  const out = new Float32Array(field.length);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let sum = 0;
+      let n = 0;
+      for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx;
+        if (xx < 0 || xx >= size) continue;
+        sum += field[y * size + xx];
+        n++;
+      }
+      tmp[y * size + x] = sum / n;
+    }
+  }
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let sum = 0;
+      let n = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= size) continue;
+        sum += tmp[yy * size + x];
+        n++;
+      }
+      out[y * size + x] = sum / n;
+    }
+  }
+  return out;
+}
+
+function sample(field: Float32Array, size: number, x: number, y: number): number {
+  if (x < 0 || y < 0 || x >= size || y >= size) return 0;
+  return field[y * size + x];
+}
+
+function interp(ax: number, ay: number, av: number, bx: number, by: number, bv: number): Point {
+  const d = bv - av;
+  const t = Math.abs(d) < 1e-6 ? 0.5 : (ISO - av) / d;
+  const u = Math.max(0, Math.min(1, t));
+  return { x: ax + (bx - ax) * u, y: ay + (by - ay) * u };
+}
+
 export function extractOwnerContours(
   territory: Uint8Array,
   size: number,
   owner: number,
   options: ContourOptions = {},
 ): Point[][] {
+  let field = buildField(territory, size, owner);
+  field = blurField(field, size);
+  field = blurField(field, size);
+
   const segments: Array<[Point, Point]> = [];
 
   for (let y = -1; y < size; y++) {
     for (let x = -1; x < size; x++) {
-      const tl = occupied(territory, size, owner, x, y);
-      const tr = occupied(territory, size, owner, x + 1, y);
-      const br = occupied(territory, size, owner, x + 1, y + 1);
-      const bl = occupied(territory, size, owner, x, y + 1);
-      const c = (tl ? 1 : 0) | (tr ? 2 : 0) | (br ? 4 : 0) | (bl ? 8 : 0);
+      const tl = sample(field, size, x, y);
+      const tr = sample(field, size, x + 1, y);
+      const br = sample(field, size, x + 1, y + 1);
+      const bl = sample(field, size, x, y + 1);
+      const c =
+        (tl >= ISO ? 1 : 0) | (tr >= ISO ? 2 : 0) | (br >= ISO ? 4 : 0) | (bl >= ISO ? 8 : 0);
       if (c === 0 || c === 15) continue;
 
-      const top = midpoint(x + 0.5, y + 0.5, x + 1.5, y + 0.5);
-      const right = midpoint(x + 1.5, y + 0.5, x + 1.5, y + 1.5);
-      const bottom = midpoint(x + 0.5, y + 1.5, x + 1.5, y + 1.5);
-      const left = midpoint(x + 0.5, y + 0.5, x + 0.5, y + 1.5);
-      const centerInside = Number(tl) + Number(tr) + Number(br) + Number(bl) >= 2;
+      const top = interp(x + 0.5, y + 0.5, tl, x + 1.5, y + 0.5, tr);
+      const right = interp(x + 1.5, y + 0.5, tr, x + 1.5, y + 1.5, br);
+      const bottom = interp(x + 0.5, y + 1.5, bl, x + 1.5, y + 1.5, br);
+      const left = interp(x + 0.5, y + 0.5, tl, x + 0.5, y + 1.5, bl);
+      const centerInside = tl + tr + br + bl >= 2;
 
       switch (c) {
         case 1:

@@ -98,6 +98,21 @@ describe("territory contours", () => {
     expect(loops.length).toBe(2);
   });
 
+  it("keeps a production-size circular home close to a true circle", () => {
+    const size = 192;
+    const territory = new Uint8Array(size * size);
+    const radius = Math.max(8, size * 0.055);
+    paintDiskMask(territory, size, 1, 96, 96, radius);
+    const loops = extractOwnerContours(territory, size, 1, { smoothIterations: 3 });
+    expect(loops.length).toBe(1);
+    const radii = loops[0].map((p) => Math.hypot(p.x - 96, p.y - 96));
+    const mean = radii.reduce((a, b) => a + b, 0) / radii.length;
+    const variance = radii.reduce((a, r) => a + (r - mean) ** 2, 0) / radii.length;
+    expect(Math.sqrt(variance)).toBeLessThan(0.22);
+    expect(mean).toBeGreaterThan(radius - 1.2);
+    expect(maxTurn(loops[0])).toBeLessThan(0.12);
+  });
+
   it("returns no loops for an empty owner", () => {
     const size = 8;
     const territory = new Uint8Array(size * size);

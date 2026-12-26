@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createGame, tickGame } from "../shared/engine";
+import { createGame, shortestAngleDelta, tickGame, TICK_DT, turnRateForSpeed } from "../shared/engine";
 import { countOwned } from "../shared/grid";
 import { chooseBotAngle } from "../shared/bots";
 import type { LobbySettings } from "../shared/types";
@@ -18,7 +18,7 @@ describe("bot AI", () => {
     const game = createGame(
       settings,
       [{ id: 1, name: "Bot", color: "#2ec4b6", isBot: true }],
-      { gridSize: 48, seed: 7 },
+      { gridSize: 96, seed: 7 },
     );
     const angle = chooseBotAngle(game, game.players[0], "normal");
     expect(Number.isFinite(angle)).toBe(true);
@@ -28,7 +28,7 @@ describe("bot AI", () => {
     const game = createGame(
       { ...settings, botDifficulty: "mean" },
       [{ id: 1, name: "Bot", color: "#2ec4b6", isBot: true }],
-      { gridSize: 48, seed: 3 },
+      { gridSize: 96, seed: 3 },
     );
     const before = countOwned(game.territory, 1);
     for (let i = 0; i < 900; i++) tickGame(game);
@@ -44,7 +44,7 @@ describe("bot AI", () => {
         { id: 1, name: "Hunter", color: "#ff4d6d", isBot: true },
         { id: 2, name: "Prey", color: "#3a86ff", isBot: false },
       ],
-      { gridSize: 48, seed: 11 },
+      { gridSize: 96, seed: 11 },
     );
     const prey = game.players[1];
     prey.x = prey.x + 7;
@@ -54,11 +54,27 @@ describe("bot AI", () => {
     game.trailOwner[cell] = 2;
 
     const hunter = game.players[0];
-    hunter.x = prey.x - 3;
+    hunter.x = prey.x - 6;
     hunter.y = prey.y;
     const angle = chooseBotAngle(game, hunter, "mean");
     const toward = Math.atan2(prey.y - hunter.y, prey.x - hunter.x);
     const diff = Math.abs(Math.atan2(Math.sin(angle - toward), Math.cos(angle - toward)));
     expect(diff).toBeLessThan(0.9);
+  });
+
+  it("turns bots along a limited arc instead of snapping headings", () => {
+    const game = createGame(
+      settings,
+      [{ id: 1, name: "Bot", color: "#2ec4b6", isBot: true }],
+      { gridSize: 96, seed: 5 },
+    );
+    const bot = game.players[0];
+    bot.angle = 0;
+    bot.targetAngle = 0;
+    const before = bot.angle;
+    tickGame(game);
+    const stepped = Math.abs(shortestAngleDelta(before, game.players[0].angle));
+    expect(stepped).toBeLessThanOrEqual(turnRateForSpeed(game.speed) * TICK_DT + 1e-6);
+    expect(game.players[0].targetAngle).toBeDefined();
   });
 });

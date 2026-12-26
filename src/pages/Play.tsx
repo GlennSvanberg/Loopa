@@ -22,6 +22,31 @@ function isPhone() {
   return window.matchMedia("(max-width: 820px), (pointer: coarse)").matches;
 }
 
+function deathReasonText(player: {
+  deathReason?: string | null;
+  killedByName?: string | null;
+}): string {
+  if (player.deathReason === "cut") return `Klippt av ${player.killedByName ?? "någon"}`;
+  if (player.deathReason === "self") return "Körde på ditt eget streck";
+  if (player.deathReason === "wall") return "Körde in i väggen";
+  if (player.deathReason === "head_on") return "Krockade med en annan spelare";
+  if (player.deathReason === "wiped") return "Hela ditt område togs";
+  return "Du åkte ut";
+}
+
+function killFeedText(event: {
+  reason: string;
+  killerName: string;
+  victimName: string;
+}): string {
+  if (event.reason === "cut") return `${event.killerName} klippte ${event.victimName}`;
+  if (event.reason === "self") return `${event.victimName} körde på sitt eget streck`;
+  if (event.reason === "wall") return `${event.victimName} körde in i väggen`;
+  if (event.reason === "head_on") return `${event.victimName} krockade`;
+  if (event.reason === "wiped") return `${event.victimName} förlorade hela området`;
+  return `${event.victimName} åkte ut`;
+}
+
 export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolean }) {
   const { code: rawCode } = useParams();
   const nav = useNavigate();
@@ -323,10 +348,28 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
             >
               <div>
                 <p className="font-[Outfit] text-4xl font-extrabold">Du åkte ut</p>
+                <p className="mt-2 text-lg font-extrabold" data-testid="death-reason">
+                  {deathReasonText(you)}
+                </p>
                 <p className="mt-2 text-lg font-extrabold">
                   {you.respawnInMs > 0 ? `Tillbaka om ${Math.ceil(you.respawnInMs / 1000)}s` : "Väntar på rundan"}
                 </p>
               </div>
+            </div>
+          )}
+
+          {!joystickMode && you && !you.alive && view.phase === "playing" && (
+            <div
+              className="absolute inset-x-4 top-20 z-20 mx-auto max-w-md rounded-2xl border-2 border-[#1c1712] bg-[#fffaf0] p-4 text-center"
+              data-testid="death-overlay"
+            >
+              <p className="font-[Outfit] text-2xl font-extrabold">Du åkte ut</p>
+              <p className="mt-1 text-base font-extrabold" data-testid="death-reason">
+                {deathReasonText(you)}
+              </p>
+              <p className="mt-1 text-sm font-extrabold">
+                {you.respawnInMs > 0 ? `Tillbaka om ${Math.ceil(you.respawnInMs / 1000)}s` : "Väntar på rundan"}
+              </p>
             </div>
           )}
 
@@ -600,7 +643,7 @@ function Hud({
         <div className="hud absolute bottom-3 left-3 z-10 max-w-xs p-3" data-testid="kill-feed">
           {snap.killFeed.slice(0, 4).map((k, i) => (
             <p key={`${k.tick}-${i}`} className="text-sm font-extrabold">
-              {k.reason === "trail" ? `${k.killerName} klippte ${k.victimName}` : `${k.victimName} åkte ut`}
+              {killFeedText(k)}
             </p>
           ))}
         </div>

@@ -10,6 +10,7 @@ import {
 } from "./grid";
 import { chooseBotAngle } from "./bots";
 import type {
+  DeathReason,
   GamePhase,
   GameSnapshot,
   KillEvent,
@@ -24,6 +25,8 @@ export const RESPAWN_MS = 2500;
 /** Paper.io 2-like turn rate: responsive arcs, never a 90° snap. */
 export const MAX_TURN_RATE = 6.2;
 export const REFERENCE_GRID = 128;
+export const SELF_TRAIL_GRACE = 22;
+export const HEAD_HIT_RADIUS = 0.82;
 
 const ARENA_GRID: Record<LobbySettings["arenaSize"], number> = {
   small: 144,
@@ -74,6 +77,8 @@ export interface SimPlayer {
   respawnAtTick: number | null;
   spawnX: number;
   spawnY: number;
+  deathReason: DeathReason | null;
+  killedByName: string | null;
   botMemory: BotMemory;
 }
 
@@ -176,6 +181,8 @@ export function createGame(
       respawnAtTick: null,
       spawnX: spawn.x,
       spawnY: spawn.y,
+      deathReason: null,
+      killedByName: null,
       botMemory: {
         mode: "expand",
         waypointX: spawn.x,
@@ -263,6 +270,7 @@ export function tickGame(game: GameState): void {
     movePlayer(game, p);
   }
 
+  resolveHeadCollisions(game);
   resolveRound(game);
 }
 
@@ -276,7 +284,7 @@ function movePlayer(game: GameState, p: SimPlayer): void {
 
   const dx = nx - game.arenaCx;
   const dy = ny - game.arenaCy;
-  if (dx * dx + dy * dy > (game.arenaRadius - 0.35) ** 2) {
+  if (dx * dx + dy * dy > game.arenaRadius * game.arenaRadius) {
     killPlayer(game, p, null, "wall");
     return;
   }
@@ -288,14 +296,16 @@ function movePlayer(game: GameState, p: SimPlayer): void {
   const cells = rasterLine(x0, y0, x1, y1);
   const prevX = p.x;
   const prevY = p.y;
+  const exitCell =
+    !p.outside && ownsCell(game, p, p.x, p.y) ? idx(game.size, x0, y0) : p.trail[p.trail.length - 1];
 
   p.x = nx;
   p.y = ny;
 
   for (const [cx, cy] of cells) {
+    if (cx < 0 || cy < 0 || cx >= game.size || cy >= game.size) continue;
     if (!insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius)) {
-      killPlayer(game, p, null, "wall");
-      return;
+      continue;
     }
     const cell = idx(game.size, cx, cy);
     const trailOwner = game.trailOwner[cell];
@@ -308,7 +318,7 @@ function movePlayer(game: GameState, p: SimPlayer): void {
       } else {
         const victim = game.players.find((o) => o.id === trailOwner);
         if (victim && victim.alive) {
-          killPlayer(game, victim, p.id, "trail");
+          killPlayer(game, victim, p.id, "cut");
         }
       }
     }
@@ -316,11 +326,17 @@ function movePlayer(game: GameState, p: SimPlayer): void {
     const onOwn = game.territory[cell] === p.id;
     if (!onOwn) {
       p.outside = true;
+      if (p.trail.length === 0 && exitCell !== undefined) {
+        paintTrailBridge(game, p, exitCell, cell);
+      } else if (p.trail.length > 0) {
+        paintTrailBridge(game, p, p.trail[p.trail.length - 1], cell);
+      }
       if (game.trailOwner[cell] !== p.id) {
         game.trailOwner[cell] = p.id;
         p.trail.push(cell);
       }
     } else if (p.outside && p.trail.length > 0) {
+      paintTrailBridge(game, p, p.trail[p.trail.length - 1], cell);
       closeLoop(game, p);
     } else {
       p.outside = false;
@@ -347,13 +363,69 @@ function recordTrailPoint(p: SimPlayer): void {
   }
 }
 
+function cellCenterOf(game: GameState, cell: number): { x: number; y: number } {
+  return { x: (cell % game.size) + 0.5, y: Math.floor(cell / game.size) + 0.5 };
+}
+
+function paintTrailBridge(game: GameState, p: SimPlayer, fromCell: number, toCell: number): void {
+  const ax = fromCell % game.size;
+  const ay = Math.floor(fromCell / game.size);
+  const bx = toCell % game.size;
+  const by = Math.floor(toCell / game.size);
+  if (Math.abs(ax - bx) + Math.abs(ay - by) <= 1) return;
+  const bridge = rasterLine(ax, ay, bx, by);
+  for (const [cx, cy] of bridge) {
+    if (!insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius)) continue;
+    const cell = idx(game.size, cx, cy);
+    if (game.territory[cell] === p.id) continue;
+    if (game.trailOwner[cell] !== p.id) {
+      game.trailOwner[cell] = p.id;
+      p.trail.push(cell);
+    }
+  }
+}
+
 function isRecentOwnTrail(game: GameState, p: SimPlayer, cell: number): boolean {
-  const n = p.trail.length;
-  const window = Math.max(6, Math.ceil(game.speed * TICK_DT * 5) + 2);
-  for (let i = Math.max(0, n - window); i < n; i++) {
-    if (p.trail[i] === cell) return true;
+  let dist = 0;
+  for (let i = p.trail.length - 1; i >= 0; i--) {
+    const current = p.trail[i];
+    if (i < p.trail.length - 1) {
+      const a = cellCenterOf(game, current);
+      const b = cellCenterOf(game, p.trail[i + 1]);
+      dist += Math.hypot(a.x - b.x, a.y - b.y);
+    }
+    if (current === cell) return dist <= SELF_TRAIL_GRACE;
+    if (dist > SELF_TRAIL_GRACE) return false;
   }
   return false;
+}
+
+function isSafeInside(game: GameState, p: SimPlayer): boolean {
+  return p.alive && p.trail.length === 0 && ownsCell(game, p, p.x, p.y);
+}
+
+function resolveHeadCollisions(game: GameState): void {
+  const hits: Array<[SimPlayer, SimPlayer]> = [];
+  for (let i = 0; i < game.players.length; i++) {
+    const a = game.players[i];
+    if (!a.alive) continue;
+    for (let j = i + 1; j < game.players.length; j++) {
+      const b = game.players[j];
+      if (!b.alive) continue;
+      if (Math.hypot(a.x - b.x, a.y - b.y) > HEAD_HIT_RADIUS) continue;
+      hits.push([a, b]);
+    }
+  }
+  for (const [a, b] of hits) {
+    if (!a.alive || !b.alive) continue;
+    const aSafe = isSafeInside(game, a);
+    const bSafe = isSafeInside(game, b);
+    if (aSafe || bSafe) continue;
+    if (a.outside && b.outside) {
+      killPlayer(game, a, b.id, "head_on");
+      killPlayer(game, b, a.id, "head_on");
+    }
+  }
 }
 
 function ownsCell(game: GameState, p: SimPlayer, x: number, y: number): boolean {
@@ -390,6 +462,13 @@ function closeLoop(game: GameState, p: SimPlayer): void {
     });
     if (other.trail.length === 0) other.trailPath = [];
   }
+
+  for (const other of game.players) {
+    if (other.id === p.id || !other.alive) continue;
+    if (countOwned(game.territory, other.id) === 0) {
+      killPlayer(game, other, p.id, "wiped");
+    }
+  }
 }
 
 function clearTrail(game: GameState, p: SimPlayer): void {
@@ -405,7 +484,7 @@ function killPlayer(
   game: GameState,
   victim: SimPlayer,
   killerId: number | null,
-  reason: KillEvent["reason"],
+  reason: DeathReason,
 ): void {
   if (!victim.alive) return;
   victim.alive = false;
@@ -415,6 +494,8 @@ function killPlayer(
 
   const killer = killerId !== null ? game.players.find((p) => p.id === killerId) : undefined;
   if (killer && killer.id !== victim.id) killer.kills += 1;
+  victim.deathReason = reason;
+  victim.killedByName = killer && killer.id !== victim.id ? killer.name : null;
 
   game.killFeed.unshift({
     tick: game.tick,
@@ -445,6 +526,8 @@ function respawn(game: GameState, p: SimPlayer): void {
   p.trail = [];
   p.trailPath = [];
   p.respawnAtTick = null;
+  p.deathReason = null;
+  p.killedByName = null;
   p.angle = Math.atan2(game.arenaCy - spawn.y, game.arenaCx - spawn.x);
   p.targetAngle = p.angle;
   p.hasInput = p.isBot;
@@ -516,6 +599,8 @@ export function snapshotGame(game: GameState): GameSnapshot {
       respawnInMs:
         p.respawnAtTick === null ? 0 : Math.max(0, (p.respawnAtTick - game.tick) * TICK_DT * 1000),
       trailPath: p.trailPath.map((pt) => ({ x: pt.x, y: pt.y })),
+      deathReason: p.deathReason,
+      killedByName: p.killedByName,
     };
   });
   players.sort((a, b) => b.pct - a.pct);

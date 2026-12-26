@@ -42,6 +42,7 @@ function placeWithHome(game: GameState, playerId: number, x: number, y: number) 
   p.spawnX = x;
   p.spawnY = y;
   p.hasInput = true;
+  p.outside = false;
   paintDisk(
     game.territory,
     game.size,
@@ -230,7 +231,7 @@ describe("collisions", () => {
 
     expect(game.players[1].alive).toBe(false);
     expect(countOwned(game.territory, 2)).toBe(0);
-    expect(game.killFeed.some((k) => k.victimId === 2 && k.reason === "trail")).toBe(true);
+    expect(game.killFeed.some((k) => k.victimId === 2 && k.reason === "cut")).toBe(true);
   });
 
   it("kills a player who hits their own trail", () => {
@@ -238,10 +239,11 @@ describe("collisions", () => {
     placeWithHome(game, 1, 32, 48);
     placeWithHome(game, 2, 68, 48);
     drivePath(game, 1, [
-      [52, 48],
-      [52, 68],
-      [32, 68],
-      [52, 68],
+      [58, 48],
+      [58, 78],
+      [32, 78],
+      [32, 62],
+      [64, 62],
     ]);
     expect(game.players[0].alive).toBe(false);
     expect(game.killFeed.some((k) => k.victimId === 1 && k.reason === "self")).toBe(true);

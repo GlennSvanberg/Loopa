@@ -35,6 +35,7 @@ function placeWithHome(game: GameState, playerId: number, x: number, y: number) 
   p.hasInput = true;
   p.angle = 0;
   p.targetAngle = 0;
+  p.outside = false;
   paintDisk(
     game.territory,
     game.size,

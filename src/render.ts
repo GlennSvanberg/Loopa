@@ -58,6 +58,12 @@ function shade(hex: string, amount: number): string {
   return `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})`;
 }
 
+function tintTowardWhite(hex: string, amount: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  const mix = (c: number) => Math.round(c + (255 - c) * amount);
+  return `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})`;
+}
+
 function rgba(hex: string, alpha: number): string {
   const [r, g, b] = hexToRgb(hex);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
@@ -189,7 +195,7 @@ export function drawGame(
   const width = ctx.canvas.clientWidth || ctx.canvas.width;
   const height = ctx.canvas.clientHeight || ctx.canvas.height;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = "#d9d0c0";
+  ctx.fillStyle = "#c9b79a";
   ctx.fillRect(0, 0, width, height);
 
   if (snap.territoryVersion !== lastPulseVersion) {
@@ -272,29 +278,51 @@ export function drawGame(
     if (path.length === 0 && !p.outside) continue;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
+    const trailTint = tintTowardWhite(p.color, 0.4);
     drawSmoothTrail(ctx, path, p.x, p.y);
-    ctx.strokeStyle = shade(p.color, -36);
+    ctx.strokeStyle = tintTowardWhite(p.color, 0.18);
     ctx.globalAlpha = 0.55;
-    ctx.lineWidth = 0.92;
+    ctx.lineWidth = 0.9;
     ctx.stroke();
     drawSmoothTrail(ctx, path, p.x, p.y);
-    ctx.strokeStyle = p.color;
-    ctx.globalAlpha = 0.82;
-    ctx.lineWidth = 0.68;
+    ctx.strokeStyle = trailTint;
+    ctx.globalAlpha = 0.75;
+    ctx.lineWidth = 0.64;
+    ctx.stroke();
+    drawSmoothTrail(ctx, path, p.x, p.y);
+    ctx.strokeStyle = "rgba(255,255,255,0.72)";
+    ctx.globalAlpha = 0.7;
+    ctx.lineWidth = 0.2;
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
 
   ctx.restore();
 
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius + 1.35, 0, Math.PI * 2);
+  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius, 0, Math.PI * 2, true);
+  ctx.fillStyle = "rgba(176, 48, 42, 0.38)";
+  ctx.fill("evenodd");
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius + 0.72, 0, Math.PI * 2);
+  ctx.setLineDash([1.15, 0.7]);
+  ctx.strokeStyle = "rgba(140, 28, 24, 0.82)";
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
   ctx.beginPath();
   ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius, 0, Math.PI * 2);
   ctx.strokeStyle = "#2a241c";
-  ctx.lineWidth = 0.42;
+  ctx.lineWidth = 0.5;
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius + 0.55, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(42,36,28,0.16)";
+  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius + 1.4, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(90, 24, 20, 0.45)";
   ctx.lineWidth = 0.28;
   ctx.stroke();
 

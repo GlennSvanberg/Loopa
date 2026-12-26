@@ -54,6 +54,7 @@ test("home and solo modes render", async ({ page }) => {
   }
   await shot(page, "loopa-gameplay-desktop.png");
   await shot(page, "loopa-v3-curved-desktop.png");
+  await shot(page, "loopa-v4-trail-desktop.png");
   const framesBefore = await page.evaluate(() => window.__loopa?.frames ?? 0);
   await page.waitForTimeout(1000);
   const framesAfter = await page.evaluate(() => window.__loopa?.frames ?? 0);
@@ -74,6 +75,7 @@ test("home and solo modes render", async ({ page }) => {
     return Boolean(me?.alive && !me.outside);
   }, undefined, { timeout: 8000 });
   await shot(page, "loopa-v3-curved-desktop-closed.png");
+  await shot(page, "loopa-v4-capture-desktop.png");
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForFunction(() => {
@@ -83,6 +85,7 @@ test("home and solo modes render", async ({ page }) => {
   });
   await shot(page, "loopa-gameplay-mobile.png");
   await shot(page, "loopa-v3-curved-mobile.png");
+  await shot(page, "loopa-v4-trail-mobile.png");
   expect(errors).toEqual([]);
 });
 
@@ -110,6 +113,7 @@ test("solo mid-loop shows continuous trail", async ({ page }) => {
   }
   await shot(page, "loopa-v2-gameplay-desktop.png");
   await shot(page, "loopa-v3-curved-desktop.png");
+  await shot(page, "loopa-v4-trail-desktop.png");
   const versionBefore = await page.evaluate(() => {
     const snap = window.__loopa?.getSnapshot() as { territoryVersion: number; players: Array<{ outside: boolean }> };
     return { version: snap.territoryVersion, outside: snap.players[0]?.outside };
@@ -295,6 +299,7 @@ test("normal multiplayer room keeps phone on live arena", async ({ browser }) =>
 
   await shot(phone, "loopa-v2-gameplay-mobile-normal-room.png");
   await shot(phone, "loopa-v3-curved-mobile.png");
+  await shot(phone, "loopa-v4-trail-mobile.png");
 
   await hostCtx.close();
   await phoneCtx.close();

@@ -137,6 +137,10 @@ export function extractOwnerContours(
   let field = buildField(territory, size, owner);
   field = blurField(field, size);
   field = blurField(field, size);
+  // Keep owned cells above the iso so 1-cell bridges stay visible after blur.
+  for (let i = 0; i < territory.length; i++) {
+    if (territory[i] === owner) field[i] = Math.max(field[i], ISO);
+  }
 
   const segments: Array<[Point, Point]> = [];
 

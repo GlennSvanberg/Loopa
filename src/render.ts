@@ -373,6 +373,34 @@ export function drawGame(
     const turn = Math.abs(lerpAngle(0, vis.angle - prev, 1));
     vis.squash += ((turn > 0.08 ? 0.9 : 1) - vis.squash) * 0.2;
 
+    const boost = p.edgeBoost ?? 0;
+    if (boost > 0.08) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+      const glow = ctx.createRadialGradient(0, 0, 0.2, 0, 0, 2.4 + boost * 1.6);
+      glow.addColorStop(0, rgba(p.color, 0.22 + boost * 0.28));
+      glow.addColorStop(0.55, rgba(p.color, 0.12 + boost * 0.18));
+      glow.addColorStop(1, rgba(p.color, 0));
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.ellipse(-0.15, 0, 2.5 + boost * 1.4, 1.35 + boost * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.lineCap = "round";
+      for (let s = 0; s < 3; s++) {
+        const offset = 0.28 * (s - 1);
+        const len = 1.6 + boost * 2.8 + s * 0.25;
+        ctx.beginPath();
+        ctx.moveTo(-0.7, offset);
+        ctx.lineTo(-0.7 - len, offset * 1.15);
+        ctx.strokeStyle = rgba("#ffffff", 0.18 + boost * 0.42 - s * 0.06);
+        ctx.lineWidth = 0.07 + boost * 0.08;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(vis.angle);

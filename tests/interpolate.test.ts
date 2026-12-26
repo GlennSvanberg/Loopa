@@ -16,6 +16,7 @@ function player(partial: Partial<PublicPlayer> & Pick<PublicPlayer, "id" | "x" |
     trailPath: [{ x: partial.x, y: partial.y }],
     deathReason: null,
     killedByName: null,
+    edgeBoost: 0,
     ...partial,
   };
 }

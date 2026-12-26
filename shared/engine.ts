@@ -1,12 +1,18 @@
 import {
   captureLoop,
+  cellTouchesComponentOrOwner,
   clearOwner,
+  componentTouchesOwner,
   countArenaCells,
   countOwned,
+  createIslandScratch,
   idx,
   insideArena,
+  labelOwnerComponents,
   paintDisk,
   rasterLine,
+  recolorComponent,
+  type IslandScratch,
 } from "./grid";
 import { chooseBotAngle } from "./bots";
 import type {
@@ -29,6 +35,10 @@ export const SELF_TRAIL_GRACE = 22;
 export const HEAD_HIT_RADIUS = 0.82;
 /** Keep the rider visually inside the painted ring while still hugging the wall. */
 export const WALL_MARGIN = 1.15;
+export const EDGE_BOOST_RIM_MARGIN = 0.6;
+export const EDGE_BOOST_RAMP_SEC = 2.0;
+export const EDGE_BOOST_DECAY_SEC = 0.75;
+export const EDGE_BOOST_MAX_BONUS = 0.75;
 
 export function playableRadius(arenaRadius: number): number {
   return Math.max(1, arenaRadius - WALL_MARGIN);
@@ -79,6 +89,7 @@ export interface SimPlayer {
   hasInput: boolean;
   trail: number[];
   trailPath: Array<{ x: number; y: number }>;
+  edgeBoost: number;
   kills: number;
   respawnAtTick: number | null;
   spawnX: number;
@@ -116,6 +127,7 @@ export interface GameState {
   rng: () => number;
   speed: number;
   homeRadius: number;
+  islandScratch: IslandScratch;
 }
 
 export interface CreateGameOptions {
@@ -163,6 +175,7 @@ export function createGame(
     rng,
     speed: SPEED_CELLS[settings.speed] * (size / REFERENCE_GRID),
     homeRadius: Math.max(8, size * 0.055),
+    islandScratch: createIslandScratch(size * size),
   };
 
   const placed: Array<{ x: number; y: number }> = [];
@@ -183,6 +196,7 @@ export function createGame(
       hasInput: info.isBot,
       trail: [],
       trailPath: [],
+      edgeBoost: 0,
       kills: 0,
       respawnAtTick: null,
       spawnX: spawn.x,
@@ -249,6 +263,7 @@ export function forcePlayer(game: GameState, playerId: number, x: number, y: num
   p.x = x;
   p.y = y;
   p.outside = !ownsCell(game, p, x, y);
+  p.edgeBoost = 0;
 }
 
 export function tickGame(game: GameState): void {
@@ -280,11 +295,43 @@ export function tickGame(game: GameState): void {
   resolveRound(game);
 }
 
+function boostedSpeed(game: GameState, p: SimPlayer): number {
+  return game.speed * (1 + EDGE_BOOST_MAX_BONUS * p.edgeBoost);
+}
+
+function updateEdgeBoost(
+  game: GameState,
+  p: SimPlayer,
+  prevX: number,
+  prevY: number,
+): void {
+  if (!p.alive) {
+    p.edgeBoost = 0;
+    return;
+  }
+  const maxR = playableRadius(game.arenaRadius);
+  const dist = Math.hypot(p.x - game.arenaCx, p.y - game.arenaCy);
+  const moved = Math.hypot(p.x - prevX, p.y - prevY);
+  const onRim = dist >= maxR - EDGE_BOOST_RIM_MARGIN;
+  const rx = p.x - game.arenaCx;
+  const ry = p.y - game.arenaCy;
+  const radialMove =
+    dist > 1e-6 ? ((p.x - prevX) * rx + (p.y - prevY) * ry) / dist : 0;
+  const tangentialMove = Math.sqrt(Math.max(0, moved * moved - radialMove * radialMove));
+  const gliding = onRim && moved > 0.02 && tangentialMove >= Math.abs(radialMove) * 0.45;
+  if (gliding) {
+    p.edgeBoost = Math.min(1, p.edgeBoost + TICK_DT / EDGE_BOOST_RAMP_SEC);
+  } else {
+    p.edgeBoost = Math.max(0, p.edgeBoost - TICK_DT / EDGE_BOOST_DECAY_SEC);
+  }
+}
+
 function movePlayer(game: GameState, p: SimPlayer): void {
-  const maxTurn = turnRateForSpeed(game.speed) * TICK_DT;
+  const speed = boostedSpeed(game, p);
+  const maxTurn = turnRateForSpeed(speed) * TICK_DT;
   p.angle = rotateToward(p.angle, p.targetAngle, maxTurn);
 
-  const dist = game.speed * TICK_DT;
+  const dist = speed * TICK_DT;
   const stepped = clampToPlayable(
     game,
     p.x + Math.cos(p.angle) * dist,
@@ -351,6 +398,7 @@ function movePlayer(game: GameState, p: SimPlayer): void {
     if (p.trailPath.length === 0) p.trailPath.push({ x: prevX, y: prevY });
     recordTrailPoint(p);
   }
+  updateEdgeBoost(game, p, prevX, prevY);
 }
 
 function clampToPlayable(game: GameState, x: number, y: number): { x: number; y: number } {
@@ -499,6 +547,273 @@ function ownsCell(game: GameState, p: SimPlayer, x: number, y: number): boolean 
   return game.territory[idx(game.size, cx, cy)] === p.id;
 }
 
+function paintOwnedBridge(game: GameState, owner: number, fromCell: number, toCell: number): void {
+  const ax = fromCell % game.size;
+  const ay = Math.floor(fromCell / game.size);
+  const bx = toCell % game.size;
+  const by = Math.floor(toCell / game.size);
+  if (Math.abs(ax - bx) + Math.abs(ay - by) <= 1) return;
+  const bridge = rasterLine(ax, ay, bx, by);
+  for (const [cx, cy] of bridge) {
+    if (!insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius)) continue;
+    game.territory[idx(game.size, cx, cy)] = owner;
+  }
+}
+
+function solidifyTrailCells(game: GameState, owner: number, trail: number[]): void {
+  for (let i = 0; i < trail.length; i++) {
+    const cell = trail[i];
+    game.territory[cell] = owner;
+    if (game.trailOwner[cell] === owner) game.trailOwner[cell] = 0;
+    if (i > 0) paintOwnedBridge(game, owner, trail[i - 1], cell);
+  }
+}
+
+function inheritCutTerritory(game: GameState, killer: SimPlayer, victim: SimPlayer): void {
+  const killerSlot = killer.id;
+  const victimSlot = victim.id;
+  const victimTrail = victim.trail.slice();
+  for (let i = 0; i < game.territory.length; i++) {
+    if (game.territory[i] === victimSlot) {
+      game.territory[i] = killerSlot;
+    }
+    if (game.trailOwner[i] === victimSlot) {
+      game.territory[i] = killerSlot;
+      game.trailOwner[i] = 0;
+    }
+  }
+  solidifyTrailCells(game, killerSlot, victimTrail);
+  if (killer.trail.length > 0) {
+    solidifyTrailCells(game, killerSlot, killer.trail);
+    const lastKiller = killer.trail[killer.trail.length - 1];
+    if (victimTrail.length > 0) {
+      let nearest = victimTrail[0];
+      let best = Infinity;
+      const lx = lastKiller % game.size;
+      const ly = Math.floor(lastKiller / game.size);
+      for (const cell of victimTrail) {
+        const d =
+          Math.abs((cell % game.size) - lx) + Math.abs(Math.floor(cell / game.size) - ly);
+        if (d < best) {
+          best = d;
+          nearest = cell;
+        }
+      }
+      paintOwnedBridge(game, killerSlot, lastKiller, nearest);
+    }
+  }
+
+  const captureTrail = killer.trail.length > 0 ? killer.trail : victimTrail;
+  captureLoop(
+    game.territory,
+    game.trailOwner,
+    game.size,
+    killerSlot,
+    captureTrail,
+    game.arenaCx,
+    game.arenaCy,
+    game.arenaRadius,
+  );
+  killer.trail = [];
+  killer.trailPath = [];
+  killer.outside = !ownsCell(game, killer, killer.x, killer.y);
+  victim.trail = [];
+  victim.trailPath = [];
+  victim.outside = false;
+  connectOwnedComponents(game, killer.id);
+  game.territoryVersion++;
+  enforceSingleIslands(game, killer.id);
+  wipePlayersWithoutLand(game, killer.id);
+}
+
+function connectOwnedComponents(game: GameState, owner: number): void {
+  const scratch = game.islandScratch;
+  const parent = scratch.parent;
+  const queue = scratch.queue;
+  for (let guard = 0; guard < 8; guard++) {
+    const count = labelOwnerComponents(game.territory, game.size, owner, scratch);
+    if (count <= 1) return;
+    const main = pickLargestComponent(scratch, count);
+    parent.fill(-1);
+    let qh = 0;
+    let qt = 0;
+    for (let cell = 0; cell < game.territory.length; cell++) {
+      if (scratch.componentOf[cell] !== main) continue;
+      parent[cell] = cell;
+      queue[qt++] = cell;
+    }
+    let hit = -1;
+    const tryVisit = (from: number, nx: number, ny: number) => {
+      if (hit >= 0) return;
+      if (nx < 0 || ny < 0 || nx >= game.size || ny >= game.size) return;
+      const ni = idx(game.size, nx, ny);
+      if (parent[ni] !== -1) return;
+      parent[ni] = from;
+      if (scratch.componentOf[ni] > 0 && scratch.componentOf[ni] !== main) {
+        hit = ni;
+        return;
+      }
+      queue[qt++] = ni;
+    };
+    while (qh < qt && hit < 0) {
+      const cell = queue[qh++];
+      const x = cell % game.size;
+      const y = Math.floor(cell / game.size);
+      tryVisit(cell, x + 1, y);
+      tryVisit(cell, x - 1, y);
+      tryVisit(cell, x, y + 1);
+      tryVisit(cell, x, y - 1);
+    }
+    if (hit < 0) return;
+    let walk = hit;
+    while (walk !== parent[walk]) {
+      const x = walk % game.size;
+      const y = Math.floor(walk / game.size);
+      if (insideArena(game.size, x, y, game.arenaCx, game.arenaCy, game.arenaRadius)) {
+        game.territory[walk] = owner;
+        if (game.trailOwner[walk] === owner) game.trailOwner[walk] = 0;
+      }
+      walk = parent[walk];
+    }
+  }
+}
+
+function pickLargestComponent(scratch: IslandScratch, count: number): number {
+  let best = 1;
+  for (let id = 2; id <= count; id++) {
+    if (scratch.sizes[id] > scratch.sizes[best]) best = id;
+  }
+  return best;
+}
+
+function pickKeepComponent(
+  game: GameState,
+  player: SimPlayer,
+  componentCount: number,
+): number {
+  const scratch = game.islandScratch;
+  const cx = Math.floor(player.x);
+  const cy = Math.floor(player.y);
+  if (cx >= 0 && cy >= 0 && cx < game.size && cy < game.size) {
+    const here = idx(game.size, cx, cy);
+    if (game.territory[here] === player.id && scratch.componentOf[here] > 0) {
+      return scratch.componentOf[here];
+    }
+  }
+
+  if (player.trail.length > 0) {
+    const start = player.trail[0];
+    for (let id = 1; id <= componentCount; id++) {
+      if (
+        cellTouchesComponentOrOwner(
+          game.size,
+          start,
+          scratch.componentOf,
+          id,
+          game.territory,
+          player.id,
+        )
+      ) {
+        return id;
+      }
+    }
+  }
+
+  let best = 1;
+  let bestSize = -1;
+  let bestDist = Infinity;
+  for (let id = 1; id <= componentCount; id++) {
+    const size = scratch.sizes[id];
+    const mx = scratch.sumX[id] / size;
+    const my = scratch.sumY[id] / size;
+    const dist = (mx + 0.5 - player.x) ** 2 + (my + 0.5 - player.y) ** 2;
+    if (size > bestSize || (size === bestSize && dist < bestDist)) {
+      best = id;
+      bestSize = size;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+function keepMainIsland(game: GameState, player: SimPlayer): void {
+  const count = labelOwnerComponents(game.territory, game.size, player.id, game.islandScratch);
+  if (count <= 1) return;
+  const keep = pickKeepComponent(game, player, count);
+  for (let id = 1; id <= count; id++) {
+    if (id === keep) continue;
+    recolorComponent(game.territory, game.islandScratch.componentOf, id, 0);
+  }
+}
+
+function transferSplitIslands(game: GameState, victim: SimPlayer, attackerId: number | null): void {
+  const count = labelOwnerComponents(game.territory, game.size, victim.id, game.islandScratch);
+  if (count <= 1) return;
+  const keep = pickKeepComponent(game, victim, count);
+  const pending: number[] = [];
+  for (let id = 1; id <= count; id++) {
+    if (id !== keep) pending.push(id);
+  }
+
+  if (attackerId === null) {
+    for (const id of pending) {
+      recolorComponent(game.territory, game.islandScratch.componentOf, id, 0);
+    }
+    return;
+  }
+
+  let progressed = true;
+  while (pending.length > 0 && progressed) {
+    progressed = false;
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const id = pending[i];
+      if (
+        componentTouchesOwner(
+          game.territory,
+          game.size,
+          game.islandScratch.componentOf,
+          id,
+          attackerId,
+        )
+      ) {
+        recolorComponent(game.territory, game.islandScratch.componentOf, id, attackerId);
+        pending.splice(i, 1);
+        progressed = true;
+      }
+    }
+  }
+  for (const id of pending) {
+    recolorComponent(game.territory, game.islandScratch.componentOf, id, 0);
+  }
+}
+
+function enforceSingleIslands(game: GameState, attackerId: number | null): void {
+  for (const player of game.players) {
+    if (!player.alive) continue;
+    if (attackerId !== null && player.id === attackerId) continue;
+    transferSplitIslands(game, player, attackerId);
+  }
+  if (attackerId !== null) {
+    const attacker = game.players.find((p) => p.id === attackerId);
+    if (attacker?.alive) keepMainIsland(game, attacker);
+  }
+  for (const player of game.players) {
+    if (!player.alive) continue;
+    keepMainIsland(game, player);
+  }
+  game.territoryVersion++;
+}
+
+function wipePlayersWithoutLand(game: GameState, killerId: number | null): void {
+  for (const other of game.players) {
+    if (!other.alive) continue;
+    if (killerId !== null && other.id === killerId) continue;
+    if (countOwned(game.territory, other.id) === 0) {
+      killPlayer(game, other, killerId, "wiped");
+    }
+  }
+}
+
 function closeLoop(game: GameState, p: SimPlayer): void {
   captureLoop(
     game.territory,
@@ -514,13 +829,8 @@ function closeLoop(game: GameState, p: SimPlayer): void {
   p.trailPath = [];
   p.outside = false;
   game.territoryVersion++;
-
-  for (const other of game.players) {
-    if (other.id === p.id || !other.alive) continue;
-    if (countOwned(game.territory, other.id) === 0) {
-      killPlayer(game, other, p.id, "wiped");
-    }
-  }
+  enforceSingleIslands(game, p.id);
+  wipePlayersWithoutLand(game, p.id);
 }
 
 function clearTrail(game: GameState, p: SimPlayer): void {
@@ -545,26 +855,16 @@ function killPlayer(
   const inheritOnCut =
     reason === "cut" && killer !== undefined && killer.alive && killer.id !== victim.id;
 
+  victim.edgeBoost = 0;
+
   if (inheritOnCut) {
-    const killerSlot = killer.id;
-    const victimSlot = victim.id;
-    for (let i = 0; i < game.territory.length; i++) {
-      if (game.territory[i] === victimSlot) {
-        game.territory[i] = killerSlot;
-      }
-      if (game.trailOwner[i] === victimSlot) {
-        game.territory[i] = killerSlot;
-        game.trailOwner[i] = 0;
-      }
-    }
-    victim.trail = [];
-    victim.trailPath = [];
-    victim.outside = false;
-    game.territoryVersion++;
+    inheritCutTerritory(game, killer, victim);
   } else {
     clearTrail(game, victim);
     clearOwner(game.territory, victim.id);
     game.territoryVersion++;
+    enforceSingleIslands(game, killer && killer.alive && killer.id !== victim.id ? killer.id : null);
+    wipePlayersWithoutLand(game, killer && killer.id !== victim.id ? killer.id : null);
   }
   if (killer && killer.id !== victim.id) killer.kills += 1;
   victim.deathReason = reason;
@@ -598,6 +898,7 @@ function respawn(game: GameState, p: SimPlayer): void {
   p.outside = false;
   p.trail = [];
   p.trailPath = [];
+  p.edgeBoost = 0;
   p.respawnAtTick = null;
   p.deathReason = null;
   p.killedByName = null;
@@ -618,6 +919,8 @@ function respawn(game: GameState, p: SimPlayer): void {
     game.arenaRadius,
   );
   game.territoryVersion++;
+  enforceSingleIslands(game, p.id);
+  wipePlayersWithoutLand(game, p.id);
 }
 
 function resolveRound(game: GameState): void {
@@ -671,6 +974,7 @@ export function snapshotGame(game: GameState): GameSnapshot {
       outside: p.outside,
       respawnInMs:
         p.respawnAtTick === null ? 0 : Math.max(0, (p.respawnAtTick - game.tick) * TICK_DT * 1000),
+      edgeBoost: p.edgeBoost,
       trailPath: p.trailPath.map((pt) => ({ x: pt.x, y: pt.y })),
       deathReason: p.deathReason,
       killedByName: p.killedByName,

@@ -280,7 +280,7 @@ export class NetSession {
         territoryVersion: msg.territoryVersion,
         territory: this.territory,
         trailOwner: this.trails,
-        players: msg.players.map((p) => ({ ...p, trailPath: p.trailPath ?? [] })),
+        players: msg.players.map((p) => ({ ...p, trailPath: p.trailPath ?? [], edgeBoost: p.edgeBoost ?? 0 })),
         killFeed: msg.killFeed,
         winnerIds: msg.winnerIds,
         settings: msg.settings,

@@ -90,7 +90,16 @@ test("home and solo modes render", async ({ page }) => {
   await shot(page, "loopa-v4-capture-desktop.png");
   await shot(page, "loopa-glossy-capture-desktop.png");
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 412, height: 915 });
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="game-canvas"]');
+    if (!canvas) return false;
+    const rect = canvas.getBoundingClientRect();
+    const vh =
+      parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--loopa-vh")) ||
+      window.innerHeight;
+    return Math.abs(rect.height - vh) < 2 && Math.abs(rect.bottom - vh) < 2;
+  });
   await page.waitForFunction(() => {
     const snap = window.__loopa?.getSnapshot() as { players: Array<{ name: string; alive: boolean; pct: number }> } | undefined;
     const me = snap?.players.find((p) => p.name === "Glenn");

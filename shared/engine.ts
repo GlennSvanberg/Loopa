@@ -31,7 +31,8 @@ export const RESPAWN_MS = 2500;
 /** Paper.io 2-like turn rate: responsive arcs, never a 90° snap. */
 export const MAX_TURN_RATE = 6.2;
 export const REFERENCE_GRID = 128;
-export const SELF_TRAIL_GRACE = 22;
+/** Slightly slower base movement for all speed presets (~13% reduction). */
+export const SPEED_SCALE = 0.87;
 export const HEAD_HIT_RADIUS = 0.82;
 /** Keep the rider visually inside the painted ring while still hugging the wall. */
 export const WALL_MARGIN = 1.15;
@@ -173,7 +174,7 @@ export function createGame(
     killFeed: [],
     winnerIds: [],
     rng,
-    speed: SPEED_CELLS[settings.speed] * (size / REFERENCE_GRID),
+    speed: SPEED_CELLS[settings.speed] * SPEED_SCALE * (size / REFERENCE_GRID),
     homeRadius: Math.max(8, size * 0.055),
     islandScratch: createIslandScratch(size * size),
   };
@@ -360,17 +361,10 @@ function movePlayer(game: GameState, p: SimPlayer): void {
     }
     const cell = idx(game.size, cx, cy);
     const trailOwner = game.trailOwner[cell];
-    if (trailOwner !== 0) {
-      if (trailOwner === p.id) {
-        if (!isRecentOwnTrail(game, p, cell)) {
-          killPlayer(game, p, p.id, "self");
-          return;
-        }
-      } else {
-        const victim = game.players.find((o) => o.id === trailOwner);
-        if (victim && victim.alive) {
-          killPlayer(game, victim, p.id, "cut");
-        }
+    if (trailOwner !== 0 && trailOwner !== p.id) {
+      const victim = game.players.find((o) => o.id === trailOwner);
+      if (victim && victim.alive) {
+        killPlayer(game, victim, p.id, "cut");
       }
     }
 
@@ -475,10 +469,6 @@ function recordTrailPoint(p: SimPlayer): void {
   }
 }
 
-function cellCenterOf(game: GameState, cell: number): { x: number; y: number } {
-  return { x: (cell % game.size) + 0.5, y: Math.floor(cell / game.size) + 0.5 };
-}
-
 function paintTrailBridge(game: GameState, p: SimPlayer, fromCell: number, toCell: number): void {
   const ax = fromCell % game.size;
   const ay = Math.floor(fromCell / game.size);
@@ -497,20 +487,6 @@ function paintTrailBridge(game: GameState, p: SimPlayer, fromCell: number, toCel
   }
 }
 
-function isRecentOwnTrail(game: GameState, p: SimPlayer, cell: number): boolean {
-  let dist = 0;
-  for (let i = p.trail.length - 1; i >= 0; i--) {
-    const current = p.trail[i];
-    if (i < p.trail.length - 1) {
-      const a = cellCenterOf(game, current);
-      const b = cellCenterOf(game, p.trail[i + 1]);
-      dist += Math.hypot(a.x - b.x, a.y - b.y);
-    }
-    if (current === cell) return dist <= SELF_TRAIL_GRACE;
-    if (dist > SELF_TRAIL_GRACE) return false;
-  }
-  return false;
-}
 
 function isSafeInside(game: GameState, p: SimPlayer): boolean {
   return p.alive && p.trail.length === 0 && ownsCell(game, p, p.x, p.y);

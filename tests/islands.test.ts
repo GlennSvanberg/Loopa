@@ -361,12 +361,12 @@ describe("single-island territory", () => {
     tickGame(game);
 
     expect(dead.alive).toBe(true);
+    expect(dead.eliminated).toBe(false);
     expect(game.players[1].alive).toBe(true);
     expect(game.territory[idx(game.size, 16, 48)]).toBe(2);
+    expect(game.territory[idx(game.size, 80, 48)]).toBe(2);
     expectSingleIsland(game, 1);
     expectSingleIsland(game, 2);
-    const rightOwner = game.territory[idx(game.size, 80, 48)];
-    expect(rightOwner === 0 || rightOwner === 1).toBe(true);
   });
 
   it("never leaves a living player with two islands during a multi-bot match", () => {

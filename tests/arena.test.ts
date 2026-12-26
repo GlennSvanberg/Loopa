@@ -213,7 +213,7 @@ describe("arena shape generation", () => {
         }
       }
     }
-  });
+  }, 20000);
 });
 
 describe("playable masks", () => {

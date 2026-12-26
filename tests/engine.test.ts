@@ -46,6 +46,8 @@ function placeWithHome(game: GameState, playerId: number, x: number, y: number) 
   p.spawnY = y;
   p.hasInput = true;
   p.outside = false;
+  p.angle = Math.atan2(game.arenaCy - y, game.arenaCx - x);
+  p.targetAngle = p.angle;
   paintDisk(
     game.territory,
     game.size,

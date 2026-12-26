@@ -154,16 +154,18 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         const overview = tv || mapOnPhone;
         const you = snap.players.find((p) => p.id === live.you);
+        const spectateTarget =
+          you && !you.alive ? snap.players.find((p) => p.alive) ?? you : you;
         if (overview) {
           camRef.current.x = snap.arenaCx;
           camRef.current.y = snap.arenaCy;
           const fit = Math.min(rect.width, rect.height) / ((snap.arenaShape?.boundRadius ?? snap.arenaRadius) * 2.35);
           camRef.current.zoom = fit;
-        } else if (you) {
+        } else if (spectateTarget) {
           followCamera(
             camRef.current,
-            you.x,
-            you.y,
+            spectateTarget.x,
+            spectateTarget.y,
             Math.max(10, Math.min(rect.width, rect.height) / 22) * (128 / snap.gridSize),
           );
         }
@@ -241,14 +243,16 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
     return <div className="arcade-bg grid min-h-full place-items-center font-extrabold">Laddar…</div>;
   }
 
-  const joystickMode = Boolean(view.tvMode && !tv && isPhone() && !mapOnPhone && view.phase !== "lobby");
-  const arenaFullscreen = view.phase !== "lobby" || tv;
-  const youLobby = view.lobbyPlayers.find((p) => p.id === view.you);
-  const isHost = view.you === view.hostId && view.you !== 0;
   const snap = view.snapshot;
   const ranked = snap?.players ?? [];
   const you = ranked.find((p) => p.id === view.you);
   const rank = you ? ranked.findIndex((p) => p.id === you.id) + 1 : 0;
+  const joystickMode = Boolean(
+    view.tvMode && !tv && isPhone() && !mapOnPhone && view.phase !== "lobby" && !you?.eliminated,
+  );
+  const arenaFullscreen = view.phase !== "lobby" || tv;
+  const youLobby = view.lobbyPlayers.find((p) => p.id === view.you);
+  const isHost = view.you === view.hostId && view.you !== 0;
 
   return (
     <div
@@ -376,7 +380,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
               onMap={() => setMapOnPhone(true)}
             />
           )}
-          {joystickMode && you && !you.alive && (
+          {joystickMode && you && !you.alive && !you.eliminated && (
             <div
               className="absolute inset-0 z-20 grid place-items-center p-6 text-center text-white"
               style={{ background: you.color }}
@@ -399,13 +403,31 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
               className="pop-in panel absolute inset-x-4 top-20 z-20 mx-auto max-w-md p-4 text-center"
               data-testid="death-overlay"
             >
-              <p className="font-[Outfit] text-2xl font-extrabold">Du åkte ut</p>
-              <p className="mt-1 text-base font-extrabold" data-testid="death-reason">
-                {deathReasonText(you)}
-              </p>
-              <p className="mt-1 text-sm font-extrabold">
-                {you.respawnInMs > 0 ? `Tillbaka om ${Math.ceil(you.respawnInMs / 1000)}s` : "Väntar på rundan"}
-              </p>
+              {you.eliminated ? (
+                <>
+                  <p className="font-[Outfit] text-2xl font-extrabold">Utslagen – ingen fri yta kvar</p>
+                  <p className="mt-1 text-sm font-extrabold">Du tittar på resten av rundan</p>
+                  {solo && (
+                    <button
+                      data-testid="eliminated-new-round"
+                      className="btn btn-primary mt-3 w-full"
+                      onClick={() => sessionRef.current?.rematch()}
+                    >
+                      Ny runda
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="font-[Outfit] text-2xl font-extrabold">Du åkte ut</p>
+                  <p className="mt-1 text-base font-extrabold" data-testid="death-reason">
+                    {deathReasonText(you)}
+                  </p>
+                  <p className="mt-1 text-sm font-extrabold">
+                    {you.respawnInMs > 0 ? `Tillbaka om ${Math.ceil(you.respawnInMs / 1000)}s` : "Väntar på rundan"}
+                  </p>
+                </>
+              )}
             </div>
           )}
 
@@ -679,11 +701,16 @@ function Hud({
         data-testid="leaderboard"
       >
         {snap.players.slice(0, tv ? 6 : 5).map((p) => (
-          <div key={p.id} className="flex items-center gap-1 text-[10px] font-extrabold leading-4">
+          <div
+            key={p.id}
+            className={`flex items-center gap-1 text-[10px] font-extrabold leading-4 ${
+              p.eliminated ? "opacity-45" : !p.alive ? "opacity-70" : ""
+            }`}
+          >
             <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: p.color }} />
             <span className="min-w-0 flex-1 truncate">{p.name}</span>
-            <span key={`${p.id}-${p.pct.toFixed(0)}`} className="pct-pop tabular-nums text-[#64748b]">
-              {p.pct.toFixed(0)}%
+            <span key={`${p.id}-${p.pct.toFixed(0)}-${p.eliminated ? "e" : p.alive ? "a" : "r"}`} className="pct-pop tabular-nums text-[#64748b]">
+              {p.eliminated ? "ute" : !p.alive ? (p.respawnInMs > 0 ? `${Math.ceil(p.respawnInMs / 1000)}s` : "väntar") : `${p.pct.toFixed(0)}%`}
             </span>
           </div>
         ))}

@@ -55,5 +55,5 @@ Varje 4-teckens rumskod (utan O/0/I/1) ägs av ett Durable Object som kör aukto
 
 ## Rundlägen
 
-- **Tid** — 2 minuter, störst yta vinner, återkomst efter 2,5 s
+- **Tid** — 2 minuter, störst yta vinner, återkomst efter 2,5 s på en fri neutral yta. Finns ingen tillräckligt stor yta kvar är spelaren utslagen resten av rundan. Rundan slutar också när bara en spelare är kvar.
 - **Eliminering** — sist kvar vinner

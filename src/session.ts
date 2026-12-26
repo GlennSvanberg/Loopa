@@ -3,6 +3,7 @@ import { hudSignature, type RenderBuffer } from "./interpolate";
 import { circleArenaShape } from "../shared/arena";
 import { decodeRle } from "../shared/grid";
 import { httpUrlFromBase, wsUrlFromBase, type ClientMessage, type LobbyPlayer, type ServerMessage } from "../shared/protocol";
+import { resolvePlayerName, sanitizeLobbyNameInput } from "../shared/playerName";
 import {
   DEFAULT_SETTINGS,
   PLAYER_COLORS,
@@ -71,11 +72,20 @@ export class LocalSession {
     this.emit(true);
   }
 
+  customize(name: string, color: string) {
+    if (this.view.phase !== "lobby") return;
+    const p = this.view.lobbyPlayers.find((pl) => pl.id === this.view.you);
+    if (!p) return;
+    p.name = sanitizeLobbyNameInput(name);
+    p.color = color;
+    this.emit(true);
+  }
+
   start() {
     const roster: PlayerInfo[] = [
       {
         id: 1,
-        name: this.view.lobbyPlayers[0].name,
+        name: resolvePlayerName(this.view.lobbyPlayers[0].name.trim()),
         color: this.view.lobbyPlayers[0].color,
         isBot: false,
       },

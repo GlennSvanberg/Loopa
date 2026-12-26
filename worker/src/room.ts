@@ -9,6 +9,7 @@ import {
 } from "../../shared/engine";
 import { encodeRle } from "../../shared/grid";
 import type { ClientMessage, LobbyPlayer, ServerMessage } from "../../shared/protocol";
+import { resolvePlayerName } from "../../shared/playerName";
 import {
   DEFAULT_SETTINGS,
   PLAYER_COLORS,
@@ -116,7 +117,7 @@ export class GameRoom extends DurableObject<Env> {
     if (msg.type === "customize") {
       const p = this.players.find((pl) => pl.id === session.playerId);
       if (p && this.phase === "lobby") {
-        p.name = msg.name.slice(0, 16) || p.name;
+        p.name = msg.name.slice(0, 16);
         p.color = msg.color;
         await this.persist();
         this.broadcastLobby();
@@ -206,7 +207,7 @@ export class GameRoom extends DurableObject<Env> {
     const humans = this.players.filter((p) => p.connected && p.role !== "tv");
     const roster: PlayerInfo[] = humans.map((p) => ({
       id: p.id,
-      name: p.name,
+      name: resolvePlayerName(p.name.trim()),
       color: p.color,
       isBot: false,
     }));

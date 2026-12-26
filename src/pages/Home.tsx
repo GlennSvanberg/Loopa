@@ -5,12 +5,14 @@ import { MuteButton } from "../components/MuteButton";
 import { sfx } from "../audio";
 import { createRoom, wsBase } from "../session";
 import { PLAYER_COLORS } from "../../shared/types";
+import { resolvePlayerName } from "../../shared/playerName";
+import { storedPlayerName, writeStoredPlayerName } from "../playerStorage";
 import { isValidRoomCode, normalizeRoomCode } from "../../shared/rooms";
 
 export function Home() {
   const nav = useNavigate();
   const multiplayer = Boolean(wsBase());
-  const [name, setName] = useState(() => localStorage.getItem("loopa-name") || "Spelare");
+  const [name, setName] = useState(() => storedPlayerName());
   const [color, setColor] = useState(() => localStorage.getItem("loopa-color") || PLAYER_COLORS[0]);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -19,8 +21,13 @@ export function Home() {
   const joinCode = useMemo(() => normalizeRoomCode(code), [code]);
 
   function persist() {
-    localStorage.setItem("loopa-name", name.trim() || "Spelare");
+    writeStoredPlayerName(resolvePlayerName(name.trim()));
     localStorage.setItem("loopa-color", color);
+  }
+
+  function onNameChange(next: string) {
+    setName(next);
+    writeStoredPlayerName(next);
   }
 
   async function onCreate() {
@@ -59,31 +66,33 @@ export function Home() {
   }
 
   return (
-    <div className="arcade-bg min-h-full px-4 py-8">
-      <div className="mx-auto flex max-w-lg flex-col gap-5">
-        <div className="flex items-start justify-between">
+    <div className="arcade-bg min-h-full px-4 py-8 md:px-6 md:py-10">
+      <div className="mx-auto flex w-full max-w-[min(1040px,100%)] flex-col gap-5">
+        <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-xs font-extrabold uppercase tracking-[0.22em] text-[#64748b]">Arcade</p>
-            <h1 className="font-[Outfit] text-6xl font-extrabold leading-none tracking-tight">Loopa</h1>
+            <h1 className="font-[Outfit] text-6xl font-extrabold leading-none tracking-tight md:text-7xl">Loopa</h1>
             <p className="mt-2 text-lg font-semibold text-[#334155]">Rita. Stäng. Ta mark.</p>
           </div>
           <MuteButton />
         </div>
 
-        <div className="panel p-5">
-          <label className="mb-2 block text-sm font-extrabold">Namn</label>
-          <input
-            data-testid="name-input"
-            className="field mb-4"
-            value={name}
-            maxLength={16}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <label className="mb-2 block text-sm font-extrabold">Färg</label>
-          <ColorPicker value={color} onChange={setColor} />
-        </div>
+        <div className="grid gap-5 md:grid-cols-2 md:items-start">
+          <div className="panel p-5 md:p-6">
+            <label className="mb-2 block text-sm font-extrabold">Namn</label>
+            <input
+              data-testid="name-input"
+              className="field mb-4"
+              value={name}
+              placeholder="Ditt namn"
+              maxLength={16}
+              onChange={(e) => onNameChange(e.target.value)}
+            />
+            <label className="mb-2 block text-sm font-extrabold">Färg</label>
+            <ColorPicker value={color} onChange={setColor} />
+          </div>
 
-        <div className="panel flex flex-col gap-3 p-5">
+          <div className="panel flex flex-col gap-3 p-5 md:p-6">
           <button data-testid="solo-button" className="btn btn-primary" onClick={onSolo}>
             Spela solo
           </button>
@@ -114,6 +123,7 @@ export function Home() {
             </p>
           )}
           {error && <p className="text-sm font-extrabold text-[#c81d4a]">{error}</p>}
+          </div>
         </div>
       </div>
     </div>

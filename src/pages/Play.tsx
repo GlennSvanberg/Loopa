@@ -19,6 +19,12 @@ import { interpolateSnapshots } from "../interpolate";
 import { LocalSession, NetSession, wsBase, type SessionView } from "../session";
 import { DEFAULT_SETTINGS, PLAYER_COLORS, type LobbySettings } from "../../shared/types";
 import { isValidRoomCode, normalizeRoomCode } from "../../shared/rooms";
+import {
+  displayPlayerName,
+  resolvePlayerName,
+  sanitizeLobbyNameInput,
+} from "../../shared/playerName";
+import { storedPlayerName, writeStoredPlayerName } from "../playerStorage";
 import { useVisualViewportHeight } from "../viewport";
 
 function isPhone() {
@@ -68,7 +74,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
   const lastPct = useRef(0);
   const fxTick = useRef(-1);
   const fxPct = useRef(new Map<number, number>());
-  const [name, setName] = useState(() => localStorage.getItem("loopa-name") || "Spelare");
+  const [name, setName] = useState(() => storedPlayerName());
   const [color, setColor] = useState(() => localStorage.getItem("loopa-color") || PLAYER_COLORS[0]);
 
   const joinUrl = useMemo(() => {
@@ -82,14 +88,15 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
       return;
     }
     let session: LocalSession | NetSession;
+    const connectName = resolvePlayerName(storedPlayerName().trim());
     if (solo) {
-      session = new LocalSession(name, color, { ...DEFAULT_SETTINGS });
+      session = new LocalSession(connectName, color, { ...DEFAULT_SETTINGS });
     } else {
       const base = wsBase();
       if (!base) {
         return;
       }
-      session = new NetSession(base, code!, name, color, tv ? "tv" : "player");
+      session = new NetSession(base, code!, connectName, color, tv ? "tv" : "player");
       session.connect();
     }
     sessionRef.current = session;
@@ -258,20 +265,22 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
           solo={solo}
           isHost={isHost || solo}
           joinUrl={joinUrl}
-          name={youLobby?.name ?? name}
+          name={name}
           color={youLobby?.color ?? color}
           onName={(n) => {
-            setName(n);
-            localStorage.setItem("loopa-name", n);
-            if (sessionRef.current instanceof NetSession) sessionRef.current.customize(n, youLobby?.color ?? color);
+            const next = sanitizeLobbyNameInput(n);
+            setName(next);
+            writeStoredPlayerName(next);
+            sessionRef.current?.customize(next, youLobby?.color ?? color);
           }}
           onColor={(c) => {
             setColor(c);
             localStorage.setItem("loopa-color", c);
-            if (sessionRef.current instanceof NetSession) sessionRef.current.customize(youLobby?.name ?? name, c);
+            sessionRef.current?.customize(name, c);
           }}
           onSettings={(s) => sessionRef.current?.updateSettings(s)}
           onStart={() => {
+            writeStoredPlayerName(resolvePlayerName(name.trim()));
             sfx.start();
             sessionRef.current?.start();
           }}
@@ -469,20 +478,23 @@ function Lobby({
   const s = view.settings;
   const set = (patch: Partial<LobbySettings>) => onSettings({ ...s, ...patch });
   return (
-    <div className="relative z-10 mx-auto flex min-h-full max-w-3xl flex-col gap-4 p-4" data-testid="lobby">
+    <div
+      className="relative z-10 mx-auto flex min-h-full w-full max-w-[min(1040px,100%)] flex-col gap-4 p-4 md:gap-5 md:p-6"
+      data-testid="lobby"
+    >
       <div className="flex items-center justify-between">
         <Link to="/" className="font-extrabold">
           ← Loopa
         </Link>
         <MuteButton />
       </div>
-      <div className="panel p-5">
+      <div className="panel p-5 md:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-sm font-extrabold uppercase tracking-[0.18em] text-[#64748b]">
               {solo ? "Solo" : "Rum"}
             </p>
-            <h2 className="font-[Outfit] text-4xl font-extrabold">{solo ? "Botmatch" : view.code}</h2>
+            <h2 className="font-[Outfit] text-4xl font-extrabold md:text-5xl">{solo ? "Botmatch" : view.code}</h2>
           </div>
           {!solo && joinUrl && <QrCode value={joinUrl} />}
         </div>
@@ -493,28 +505,38 @@ function Lobby({
         )}
       </div>
 
-      <div className="panel p-5">
-        <label className="mb-2 block text-sm font-extrabold">Namn</label>
-        <input data-testid="lobby-name" className="field mb-3" value={name} maxLength={16} onChange={(e) => onName(e.target.value)} />
-        <ColorPicker value={color} onChange={onColor} />
-      </div>
+      <div className="grid gap-4 md:grid-cols-2 md:items-start md:gap-5">
+        <div className="flex flex-col gap-4 md:gap-5">
+          <div className="panel p-5 md:p-6">
+            <label className="mb-2 block text-sm font-extrabold">Namn</label>
+            <input
+              data-testid="lobby-name"
+              className="field mb-3"
+              value={name}
+              placeholder="Ditt namn"
+              maxLength={16}
+              onChange={(e) => onName(e.target.value)}
+            />
+            <ColorPicker value={color} onChange={onColor} />
+          </div>
 
-      <div className="panel p-5">
-        <h3 className="mb-3 font-extrabold">Spelare</h3>
-        <ul className="flex flex-col gap-2" data-testid="player-list">
-          {view.lobbyPlayers
-            .filter((p) => p.role !== "tv")
-            .map((p) => (
-              <li key={p.id} className="flex items-center gap-2 font-extrabold">
-                <span className="swatch h-4 w-4 rounded-full" style={{ background: p.color }} />
-                {p.name}
-                {p.id === view.hostId ? " · värd" : ""}
-              </li>
-            ))}
-        </ul>
-      </div>
+          <div className="panel p-5 md:p-6">
+            <h3 className="mb-3 font-extrabold">Spelare</h3>
+            <ul className="flex flex-col gap-2" data-testid="player-list">
+              {view.lobbyPlayers
+                .filter((p) => p.role !== "tv")
+                .map((p) => (
+                  <li key={p.id} className="flex items-center gap-2 font-extrabold">
+                    <span className="swatch h-4 w-4 rounded-full" style={{ background: p.color }} />
+                    {displayPlayerName(p.name)}
+                    {p.id === view.hostId ? " · värd" : ""}
+                  </li>
+                ))}
+            </ul>
+          </div>
+        </div>
 
-      <div className="panel p-5">
+        <div className="panel p-5 md:p-6">
         <h3 className="mb-3 font-extrabold">Lobbyval</h3>
         <SettingRow label="Rundläge">
           <Chip on={s.mode === "timed"} disabled={!isHost} onClick={() => set({ mode: "timed" })}>
@@ -582,10 +604,11 @@ function Lobby({
             </Chip>
           </SettingRow>
         )}
+        </div>
       </div>
 
       {isHost && (
-        <div className="flex flex-wrap gap-3 pb-6">
+        <div className="flex flex-wrap gap-3 pb-6 md:col-span-2">
           <button data-testid="start-game" className="btn btn-primary" onClick={onStart}>
             Starta
           </button>

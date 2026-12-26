@@ -102,8 +102,24 @@ input {
 }
 
 .hud {
-  background: rgba(255, 250, 240, 0.92);
-  border: 2px solid var(--ink);
-  border-radius: 16px;
-  box-shadow: 0 8px 20px rgba(40, 28, 12, 0.12);
+  background: rgba(255, 250, 240, 0.58);
+  border: 1px solid rgba(28, 23, 18, 0.28);
+  border-radius: 10px;
+  box-shadow: none;
+  backdrop-filter: blur(7px);
+}
+
+.hud-toast {
+  background: rgba(28, 23, 18, 0.52);
+  color: #fffaf0;
+  border: 1px solid rgba(255, 250, 240, 0.22);
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
+}
+
+.minimap-frame {
+  border: 1px solid rgba(28, 23, 18, 0.32);
+  background: rgba(255, 250, 240, 0.42);
+  box-shadow: 0 4px 14px rgba(40, 28, 12, 0.12);
+  backdrop-filter: blur(6px);
 }

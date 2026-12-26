@@ -27,6 +27,12 @@ export const MAX_TURN_RATE = 6.2;
 export const REFERENCE_GRID = 128;
 export const SELF_TRAIL_GRACE = 22;
 export const HEAD_HIT_RADIUS = 0.82;
+/** Keep the rider visually inside the painted ring while still hugging the wall. */
+export const WALL_MARGIN = 1.15;
+
+export function playableRadius(arenaRadius: number): number {
+  return Math.max(1, arenaRadius - WALL_MARGIN);
+}
 
 const ARENA_GRID: Record<LobbySettings["arenaSize"], number> = {
   small: 144,
@@ -279,21 +285,19 @@ function movePlayer(game: GameState, p: SimPlayer): void {
   p.angle = rotateToward(p.angle, p.targetAngle, maxTurn);
 
   const dist = game.speed * TICK_DT;
-  const nx = p.x + Math.cos(p.angle) * dist;
-  const ny = p.y + Math.sin(p.angle) * dist;
-
-  const dx = nx - game.arenaCx;
-  const dy = ny - game.arenaCy;
-  if (dx * dx + dy * dy > game.arenaRadius * game.arenaRadius) {
-    killPlayer(game, p, null, "wall");
-    return;
-  }
+  const stepped = clampToPlayable(
+    game,
+    p.x + Math.cos(p.angle) * dist,
+    p.y + Math.sin(p.angle) * dist,
+  );
+  const nx = stepped.x;
+  const ny = stepped.y;
 
   const x0 = Math.floor(p.x);
   const y0 = Math.floor(p.y);
   const x1 = Math.floor(nx);
   const y1 = Math.floor(ny);
-  const cells = rasterLine(x0, y0, x1, y1);
+  const cells = playableTrailCells(game, rasterLine(x0, y0, x1, y1));
   const prevX = p.x;
   const prevY = p.y;
   const exitCell =
@@ -347,6 +351,66 @@ function movePlayer(game: GameState, p: SimPlayer): void {
     if (p.trailPath.length === 0) p.trailPath.push({ x: prevX, y: prevY });
     recordTrailPoint(p);
   }
+}
+
+function clampToPlayable(game: GameState, x: number, y: number): { x: number; y: number } {
+  const dx = x - game.arenaCx;
+  const dy = y - game.arenaCy;
+  const dist = Math.hypot(dx, dy);
+  const maxDist = playableRadius(game.arenaRadius);
+  if (dist <= maxDist || dist === 0) return { x, y };
+  const scale = maxDist / dist;
+  return {
+    x: game.arenaCx + dx * scale,
+    y: game.arenaCy + dy * scale,
+  };
+}
+
+function snapCellInsideArena(game: GameState, x: number, y: number): [number, number] | null {
+  let cx = Math.max(0, Math.min(game.size - 1, x));
+  let cy = Math.max(0, Math.min(game.size - 1, y));
+  if (insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius)) {
+    return [cx, cy];
+  }
+  for (let i = 0; i < 10; i++) {
+    const towardX = game.arenaCx - (cx + 0.5);
+    const towardY = game.arenaCy - (cy + 0.5);
+    if (Math.abs(towardX) >= Math.abs(towardY)) cx += Math.sign(towardX) || 0;
+    else cy += Math.sign(towardY) || 0;
+    cx = Math.max(0, Math.min(game.size - 1, cx));
+    cy = Math.max(0, Math.min(game.size - 1, cy));
+    if (insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius)) {
+      return [cx, cy];
+    }
+  }
+  return null;
+}
+
+/** Keep wall-hug trails in-bounds and 4-connected so loops still seal cleanly. */
+function playableTrailCells(
+  game: GameState,
+  cells: Array<[number, number]>,
+): Array<[number, number]> {
+  const mapped: Array<[number, number]> = [];
+  for (const [x, y] of cells) {
+    const snapped = snapCellInsideArena(game, x, y);
+    if (!snapped) continue;
+    const last = mapped[mapped.length - 1];
+    if (last && last[0] === snapped[0] && last[1] === snapped[1]) continue;
+    if (last && Math.abs(last[0] - snapped[0]) + Math.abs(last[1] - snapped[1]) !== 1) {
+      const bridge = rasterLine(last[0], last[1], snapped[0], snapped[1]);
+      for (const [bx, by] of bridge) {
+        const inner = snapCellInsideArena(game, bx, by);
+        if (!inner) continue;
+        const prev = mapped[mapped.length - 1];
+        if (prev && prev[0] === inner[0] && prev[1] === inner[1]) continue;
+        mapped.push(inner);
+      }
+      continue;
+    }
+    mapped.push(snapped);
+  }
+  return mapped;
 }
 
 function recordTrailPoint(p: SimPlayer): void {

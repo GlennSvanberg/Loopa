@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createGame, forcePlayer, setPlayerAngle, tickGame } from "../shared/engine";
+import { createGame, forcePlayer, playableRadius, setPlayerAngle, tickGame } from "../shared/engine";
 import { captureLoop, countOwned, idx, isFourConnected, paintDisk, rasterLine } from "../shared/grid";
 import type { GameState } from "../shared/engine";
 import type { LobbySettings } from "../shared/types";
@@ -129,7 +129,7 @@ describe("watertight capture", () => {
     placeWithHome(game, 1, homeX, game.arenaCy);
     placeWithHome(game, 2, game.arenaCx + 16, game.arenaCy);
     const before = countOwned(game.territory, 1);
-    const wallX = game.arenaCx - game.arenaRadius + 2.2;
+    const wallX = game.arenaCx - playableRadius(game.arenaRadius) + 0.2;
     drivePath(game, 1, [
       [wallX, game.arenaCy],
       [wallX, game.arenaCy + 14],

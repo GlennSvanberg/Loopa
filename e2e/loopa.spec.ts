@@ -52,7 +52,13 @@ test("home and solo modes render", async ({ page }) => {
     await page.evaluate((angle) => window.__loopa?.setAngle(angle), heading);
     await page.waitForTimeout(420);
   }
+  await expect(page.getByTestId("leaderboard")).toBeVisible();
+  await expect(page.getByTestId("timer")).toBeVisible();
+  await expect(page.getByTestId("minimap")).toBeVisible();
+  await expect(page.getByTestId("mute-button")).toBeVisible();
+  await expect(page.getByTestId("timer")).not.toContainText("Ljud på");
   await shot(page, "loopa-gameplay-desktop.png");
+  await shot(page, "loopa-hud-minimap-desktop.png");
   await shot(page, "loopa-v3-curved-desktop.png");
   await shot(page, "loopa-v4-trail-desktop.png");
   const framesBefore = await page.evaluate(() => window.__loopa?.frames ?? 0);
@@ -83,7 +89,9 @@ test("home and solo modes render", async ({ page }) => {
     const me = snap?.players.find((p) => p.name === "Glenn");
     return Boolean(me?.alive && me.pct > 0);
   });
+  await expect(page.getByTestId("minimap")).toBeVisible();
   await shot(page, "loopa-gameplay-mobile.png");
+  await shot(page, "loopa-hud-minimap-mobile.png");
   await shot(page, "loopa-v3-curved-mobile.png");
   await shot(page, "loopa-v4-trail-mobile.png");
   expect(errors).toEqual([]);
@@ -271,6 +279,11 @@ test("normal multiplayer room keeps phone on live arena", async ({ browser }) =>
   await expect(phone.getByTestId("game-canvas")).toBeVisible();
   await expect(phone.getByTestId("joystick-mode")).toHaveCount(0);
   await expect(phone.getByTestId("leaderboard")).toBeVisible();
+  await expect(phone.getByTestId("minimap")).toBeVisible();
+  await phone.waitForFunction(() => {
+    const snap = window.__loopa?.getSnapshot() as { players?: unknown[] } | undefined;
+    return Boolean(snap?.players?.length);
+  });
 
   const before = await phone.evaluate(() => {
     const snap = window.__loopa?.getSnapshot() as { players: Array<{ name: string; x: number; y: number }> };

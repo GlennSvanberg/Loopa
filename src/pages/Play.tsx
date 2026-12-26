@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ColorPicker } from "../components/ColorPicker";
 import { MuteButton } from "../components/MuteButton";
@@ -8,6 +8,7 @@ import { angleFromSteer, createSteer } from "../input";
 import {
   burst,
   drawGame,
+  drawMinimap,
   followCamera,
   stepParticles,
   type Camera,
@@ -28,7 +29,6 @@ function deathReasonText(player: {
 }): string {
   if (player.deathReason === "cut") return `Klippt av ${player.killedByName ?? "någon"}`;
   if (player.deathReason === "self") return "Körde på ditt eget streck";
-  if (player.deathReason === "wall") return "Körde in i väggen";
   if (player.deathReason === "head_on") return "Krockade med en annan spelare";
   if (player.deathReason === "wiped") return "Hela ditt område togs";
   return "Du åkte ut";
@@ -41,7 +41,6 @@ function killFeedText(event: {
 }): string {
   if (event.reason === "cut") return `${event.killerName} klippte ${event.victimName}`;
   if (event.reason === "self") return `${event.victimName} körde på sitt eget streck`;
-  if (event.reason === "wall") return `${event.victimName} körde in i väggen`;
   if (event.reason === "head_on") return `${event.victimName} krockade`;
   if (event.reason === "wiped") return `${event.victimName} förlorade hela området`;
   return `${event.victimName} åkte ut`;
@@ -52,6 +51,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
   const nav = useNavigate();
   const code = rawCode ? normalizeRoomCode(rawCode) : null;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const minimapRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<SessionView | null>(null);
   const [mapOnPhone, setMapOnPhone] = useState(false);
@@ -176,6 +176,9 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
 
         stepParticles(particlesRef.current, dt);
         drawGame(ctx, snap, camRef.current, particlesRef.current, live.you, overview);
+        if (minimapRef.current && live.phase === "playing") {
+          drawMinimap(minimapRef.current, snap, live.you);
+        }
 
         const youScreen = you
           ? {
@@ -317,7 +320,13 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
           </div>
 
           {!joystickMode && (
-            <Hud view={view} tv={tv} joinUrl={joinUrl} code={code} />
+            <Hud
+              view={view}
+              tv={tv}
+              joinUrl={joinUrl}
+              code={code}
+              minimapRef={minimapRef}
+            />
           )}
 
           {!joystickMode && thumb && (
@@ -605,11 +614,13 @@ function Hud({
   tv,
   joinUrl,
   code,
+  minimapRef,
 }: {
   view: SessionView;
   tv: boolean;
   joinUrl: string;
   code: string | null;
+  minimapRef: RefObject<HTMLCanvasElement | null>;
 }) {
   const snap = view.snapshot;
   if (!snap) return null;
@@ -617,44 +628,67 @@ function Hud({
     snap.settings.mode === "timed"
       ? `${Math.ceil(snap.timeLeftMs / 1000)}s`
       : `${snap.players.filter((p) => p.alive).length} kvar`;
+  const feed = snap.killFeed
+    .filter((k) => snap.tick - k.tick < 78)
+    .slice(0, 3);
   return (
     <>
-      <div className="hud absolute left-3 top-3 z-10 min-w-40 p-3" data-testid="leaderboard">
-        <p className="text-xs font-extrabold uppercase tracking-widest">Topplista</p>
-        {snap.players.slice(0, tv ? 8 : 5).map((p, i) => (
-          <div key={p.id} className="flex items-center justify-between gap-3 text-sm font-extrabold">
-            <span>
-              {i + 1}. {p.name}
-            </span>
-            <span>{p.pct.toFixed(1)}%</span>
+      <div
+        className="hud pointer-events-none absolute left-2 top-2 z-10 min-w-[7.25rem] px-1.5 py-1"
+        data-testid="leaderboard"
+      >
+        {snap.players.slice(0, tv ? 6 : 5).map((p) => (
+          <div key={p.id} className="flex items-center gap-1 text-[10px] font-extrabold leading-4">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: p.color }} />
+            <span className="min-w-0 flex-1 truncate">{p.name}</span>
+            <span className="tabular-nums text-[#5c5348]">{p.pct.toFixed(0)}%</span>
           </div>
         ))}
       </div>
-      <div className="hud absolute right-3 top-3 z-10 p-3 text-right" data-testid="timer">
-        <p className="text-xs font-extrabold uppercase tracking-widest">
-          {snap.settings.mode === "timed" ? "Tid" : "Eliminering"}
-        </p>
-        <p className="font-[Outfit] text-3xl font-extrabold">{time}</p>
-        <div className="mt-2">
-          <MuteButton />
-        </div>
+      <div
+        className="hud pointer-events-none absolute right-2 top-2 z-10 flex items-center gap-1 px-1.5 py-0.5"
+        data-testid="timer"
+      >
+        <p className="font-[Outfit] text-sm font-extrabold tabular-nums leading-none">{time}</p>
+        <MuteButton compact />
       </div>
-      {snap.killFeed.length > 0 && (
-        <div className="hud absolute bottom-3 left-3 z-10 max-w-xs p-3" data-testid="kill-feed">
-          {snap.killFeed.slice(0, 4).map((k, i) => (
-            <p key={`${k.tick}-${i}`} className="text-sm font-extrabold">
-              {killFeedText(k)}
-            </p>
-          ))}
+      {feed.length > 0 && (
+        <div
+          className="pointer-events-none absolute bottom-3 left-2 z-10 flex max-w-[min(70vw,16rem)] flex-col gap-1"
+          data-testid="kill-feed"
+        >
+          {feed.map((k, i) => {
+            const age = snap.tick - k.tick;
+            const opacity = Math.max(0.18, 1 - age / 78);
+            return (
+              <p
+                key={`${k.tick}-${i}`}
+                className="hud-toast truncate px-2 py-0.5 text-[10px] font-extrabold leading-4"
+                style={{ opacity }}
+              >
+                {killFeedText(k)}
+              </p>
+            );
+          })}
         </div>
       )}
+      {view.phase === "playing" && (
+        <canvas
+          ref={minimapRef}
+          data-testid="minimap"
+          aria-hidden="true"
+          className={`minimap-frame pointer-events-none absolute z-10 rounded-full ${
+            tv ? "bottom-[8.6rem] right-3 h-[128px] w-[128px]" : "bottom-3 right-3 h-24 w-24 md:h-32 md:w-32"
+          }`}
+        />
+      )}
       {tv && (
-        <div className="hud absolute bottom-3 right-3 z-10 flex items-center gap-3 p-3" data-testid="tv-qr">
+        <div className="hud pointer-events-none absolute bottom-3 right-3 z-10 flex items-center gap-2 px-2 py-1.5" data-testid="tv-qr">
           <div>
-            <p className="text-xs font-extrabold uppercase">Rum</p>
-            <p className="font-[Outfit] text-3xl font-extrabold">{code}</p>
+            <p className="text-[10px] font-extrabold uppercase tracking-wide">Rum</p>
+            <p className="font-[Outfit] text-xl font-extrabold leading-none">{code}</p>
           </div>
-          <QrCode value={joinUrl} size={110} />
+          <QrCode value={joinUrl} size={72} />
         </div>
       )}
     </>

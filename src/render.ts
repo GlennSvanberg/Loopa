@@ -439,3 +439,134 @@ export function followCamera(camera: Camera, x: number, y: number, zoom: number)
   camera.y += (y - camera.y) * 0.14;
   camera.zoom += (zoom - camera.zoom) * 0.12;
 }
+
+let miniTerritoryVersion = -1;
+let miniGridSize = -1;
+let miniTerritoryCanvas: HTMLCanvasElement | null = null;
+let miniPulse = 0;
+
+function rebuildMinimapTerritory(snap: GameSnapshot): HTMLCanvasElement {
+  const size = snap.gridSize;
+  if (!miniTerritoryCanvas || miniGridSize !== size) {
+    miniTerritoryCanvas = document.createElement("canvas");
+    miniTerritoryCanvas.width = size;
+    miniTerritoryCanvas.height = size;
+    miniGridSize = size;
+  }
+  const ctx = miniTerritoryCanvas.getContext("2d")!;
+  const image = ctx.createImageData(size, size);
+  const data = image.data;
+  const colors = new Map<number, [number, number, number]>();
+  for (const p of snap.players) colors.set(p.id, hexToRgb(p.color));
+
+  for (let i = 0; i < snap.territory.length; i++) {
+    const owner = snap.territory[i];
+    const o = i * 4;
+    if (owner === 0) {
+      data[o] = 247;
+      data[o + 1] = 243;
+      data[o + 2] = 234;
+      data[o + 3] = 255;
+      continue;
+    }
+    const rgb = colors.get(owner) ?? [153, 153, 153];
+    data[o] = rgb[0];
+    data[o + 1] = rgb[1];
+    data[o + 2] = rgb[2];
+    data[o + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+  miniTerritoryVersion = snap.territoryVersion;
+  return miniTerritoryCanvas;
+}
+
+function minimapTerritoryLayer(snap: GameSnapshot): HTMLCanvasElement {
+  if (
+    miniTerritoryCanvas &&
+    miniTerritoryVersion === snap.territoryVersion &&
+    miniGridSize === snap.gridSize
+  ) {
+    return miniTerritoryCanvas;
+  }
+  return rebuildMinimapTerritory(snap);
+}
+
+export function drawMinimap(
+  canvas: HTMLCanvasElement,
+  snap: GameSnapshot,
+  youId: number | null,
+) {
+  const css = canvas.clientWidth || 96;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const px = Math.max(1, Math.floor(css * dpr));
+  if (canvas.width !== px || canvas.height !== px) {
+    canvas.width = px;
+    canvas.height = px;
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, css, css);
+
+  const pad = 3;
+  const radius = css / 2 - pad;
+  const cx = css / 2;
+  const cy = css / 2;
+  const scale = (radius * 2) / (snap.arenaRadius * 2.08);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.clip();
+
+  ctx.fillStyle = "#d9cbb3";
+  ctx.fillRect(0, 0, css, css);
+
+  const layer = minimapTerritoryLayer(snap);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(
+    layer,
+    cx - snap.arenaCx * scale,
+    cy - snap.arenaCy * scale,
+    snap.gridSize * scale,
+    snap.gridSize * scale,
+  );
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, snap.arenaRadius * scale, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(42, 36, 28, 0.7)";
+  ctx.lineWidth = 1.15;
+  ctx.stroke();
+
+  miniPulse = (miniPulse + 0.08) % (Math.PI * 2);
+  const pulse = 0.55 + Math.sin(miniPulse) * 0.45;
+
+  for (const p of snap.players) {
+    if (!p.alive) continue;
+    const x = cx + (p.x - snap.arenaCx) * scale;
+    const y = cy + (p.y - snap.arenaCy) * scale;
+    const mine = youId === p.id;
+    ctx.beginPath();
+    ctx.arc(x, y, mine ? 3.3 : 2.35, 0, Math.PI * 2);
+    ctx.fillStyle = p.color;
+    ctx.fill();
+    if (mine) {
+      ctx.beginPath();
+      ctx.arc(x, y, 4.6 + pulse * 0.7, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255,255,255,0.95)";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = "rgba(28,23,18,0.45)";
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(28, 23, 18, 0.38)";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+}

@@ -4,7 +4,7 @@ export type RoundMode = "timed" | "elimination";
 export type BotDifficulty = "easy" | "normal" | "mean";
 export type GamePhase = "lobby" | "playing" | "ended";
 export type ClientRole = "player" | "tv" | "joystick";
-export type DeathReason = "cut" | "self" | "wall" | "head_on" | "wiped";
+export type DeathReason = "cut" | "self" | "head_on" | "wiped";
 
 export interface LobbySettings {
   mode: RoundMode;

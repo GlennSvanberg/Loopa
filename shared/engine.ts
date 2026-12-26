@@ -21,11 +21,14 @@ import type {
 export const TICK_HZ = 30;
 export const TICK_DT = 1 / TICK_HZ;
 export const RESPAWN_MS = 2500;
+/** Paper.io 2-like turn rate: responsive arcs, never a 90° snap. */
+export const MAX_TURN_RATE = 6.2;
+export const REFERENCE_GRID = 128;
 
 const ARENA_GRID: Record<LobbySettings["arenaSize"], number> = {
-  small: 96,
-  normal: 128,
-  large: 160,
+  small: 144,
+  normal: 192,
+  large: 240,
 };
 
 const SPEED_CELLS: Record<LobbySettings["speed"], number> = {
@@ -33,6 +36,25 @@ const SPEED_CELLS: Record<LobbySettings["speed"], number> = {
   normal: 16,
   fast: 22,
 };
+
+export function shortestAngleDelta(from: number, to: number): number {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+
+export function turnRateForSpeed(speed: number): number {
+  const scaled = MAX_TURN_RATE * (0.92 + 0.08 * (speed / 24));
+  return Math.min(6.8, Math.max(5.5, scaled));
+}
+
+export function rotateToward(current: number, target: number, maxDelta: number): number {
+  const delta = shortestAngleDelta(current, target);
+  if (Math.abs(delta) <= maxDelta) return current + delta;
+  return current + Math.sign(delta) * maxDelta;
+}
+
+export function arenaGridSize(arenaSize: LobbySettings["arenaSize"]): number {
+  return ARENA_GRID[arenaSize];
+}
 
 export interface SimPlayer {
   id: number;
@@ -42,6 +64,7 @@ export interface SimPlayer {
   x: number;
   y: number;
   angle: number;
+  targetAngle: number;
   alive: boolean;
   outside: boolean;
   hasInput: boolean;
@@ -127,8 +150,8 @@ export function createGame(
     killFeed: [],
     winnerIds: [],
     rng,
-    speed: SPEED_CELLS[settings.speed],
-    homeRadius: Math.max(3.4, size * 0.045),
+    speed: SPEED_CELLS[settings.speed] * (size / REFERENCE_GRID),
+    homeRadius: Math.max(8, size * 0.055),
   };
 
   const placed: Array<{ x: number; y: number }> = [];
@@ -143,6 +166,7 @@ export function createGame(
       x: spawn.x,
       y: spawn.y,
       angle: Math.atan2(arenaCy - spawn.y, arenaCx - spawn.x),
+      targetAngle: Math.atan2(arenaCy - spawn.y, arenaCx - spawn.x),
       alive: true,
       outside: false,
       hasInput: info.isBot,
@@ -201,7 +225,7 @@ export function setPlayerAngle(game: GameState, playerId: number, angle: number)
   const p = game.players.find((pl) => pl.id === playerId);
   if (!p || !p.alive) return;
   if (!Number.isFinite(angle)) return;
-  p.angle = angle;
+  p.targetAngle = Math.atan2(Math.sin(angle), Math.cos(angle));
   p.hasInput = true;
 }
 
@@ -231,7 +255,8 @@ export function tickGame(game: GameState): void {
   for (const p of game.players) {
     if (!p.alive) continue;
     if (p.isBot) {
-      p.angle = chooseBotAngle(game, p, game.settings.botDifficulty);
+      p.targetAngle = chooseBotAngle(game, p, game.settings.botDifficulty);
+      p.hasInput = true;
     } else if (!p.hasInput) {
       continue;
     }
@@ -242,6 +267,9 @@ export function tickGame(game: GameState): void {
 }
 
 function movePlayer(game: GameState, p: SimPlayer): void {
+  const maxTurn = turnRateForSpeed(game.speed) * TICK_DT;
+  p.angle = rotateToward(p.angle, p.targetAngle, maxTurn);
+
   const dist = game.speed * TICK_DT;
   const nx = p.x + Math.cos(p.angle) * dist;
   const ny = p.y + Math.sin(p.angle) * dist;
@@ -273,7 +301,7 @@ function movePlayer(game: GameState, p: SimPlayer): void {
     const trailOwner = game.trailOwner[cell];
     if (trailOwner !== 0) {
       if (trailOwner === p.id) {
-        if (!isRecentOwnTrail(p, cell)) {
+        if (!isRecentOwnTrail(game, p, cell)) {
           killPlayer(game, p, p.id, "self");
           return;
         }
@@ -320,9 +348,10 @@ function recordTrailPoint(p: SimPlayer): void {
   }
 }
 
-function isRecentOwnTrail(p: SimPlayer, cell: number): boolean {
+function isRecentOwnTrail(game: GameState, p: SimPlayer, cell: number): boolean {
   const n = p.trail.length;
-  for (let i = Math.max(0, n - 5); i < n; i++) {
+  const window = Math.max(6, Math.ceil(game.speed * TICK_DT * 5) + 2);
+  for (let i = Math.max(0, n - window); i < n; i++) {
     if (p.trail[i] === cell) return true;
   }
   return false;
@@ -418,6 +447,7 @@ function respawn(game: GameState, p: SimPlayer): void {
   p.trailPath = [];
   p.respawnAtTick = null;
   p.angle = Math.atan2(game.arenaCy - spawn.y, game.arenaCx - spawn.x);
+  p.targetAngle = p.angle;
   p.hasInput = p.isBot;
   p.botMemory.mode = "expand";
   p.botMemory.loopStep = 0;

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { createGame, tickGame, setPlayerAngle, forcePlayer } from "../shared/engine";
-import { countOwned, idx, paintDisk } from "../shared/grid";
+import {
+  arenaGridSize,
+  createGame,
+  tickGame,
+  setPlayerAngle,
+  forcePlayer,
+  MAX_TURN_RATE,
+  TICK_DT,
+  turnRateForSpeed,
+} from "../shared/engine";
+import { countOwned, encodeRle, idx, paintDisk } from "../shared/grid";
 import type { GameState } from "../shared/engine";
 import type { LobbySettings } from "../shared/types";
 
@@ -13,7 +22,7 @@ const baseSettings: LobbySettings = {
   botDifficulty: "normal",
 };
 
-function makeGame(overrides: Partial<LobbySettings> = {}, size = 48) {
+function makeGame(overrides: Partial<LobbySettings> = {}, size = 96) {
   return createGame(
     { ...baseSettings, ...overrides },
     [
@@ -53,13 +62,13 @@ function steerIdleHome(game: GameState, exceptId: number) {
   }
 }
 
-function driveTo(game: GameState, playerId: number, tx: number, ty: number, maxTicks = 500) {
+function driveTo(game: GameState, playerId: number, tx: number, ty: number, maxTicks = 800) {
   for (let i = 0; i < maxTicks; i++) {
     const p = game.players.find((pl) => pl.id === playerId)!;
     if (!p.alive) return;
     const dx = tx - p.x;
     const dy = ty - p.y;
-    if (dx * dx + dy * dy < 0.4) return;
+    if (dx * dx + dy * dy < 0.85) return;
     setPlayerAngle(game, playerId, Math.atan2(dy, dx));
     steerIdleHome(game, playerId);
     tickGame(game);
@@ -69,6 +78,39 @@ function driveTo(game: GameState, playerId: number, tx: number, ty: number, maxT
 function drivePath(game: GameState, playerId: number, points: Array<[number, number]>) {
   for (const [x, y] of points) driveTo(game, playerId, x, y);
 }
+
+describe("smooth steering", () => {
+  it("turns toward targetAngle gradually instead of snapping 90 degrees in one tick", () => {
+    const game = makeGame();
+    const p = game.players[0];
+    p.angle = 0;
+    p.targetAngle = 0;
+    p.hasInput = true;
+    setPlayerAngle(game, 1, Math.PI / 2);
+    expect(p.targetAngle).toBeCloseTo(Math.PI / 2, 5);
+    expect(p.angle).toBe(0);
+
+    tickGame(game);
+    const maxStep = turnRateForSpeed(game.speed) * TICK_DT;
+    expect(Math.abs(p.angle)).toBeGreaterThan(0.05);
+    expect(Math.abs(p.angle)).toBeLessThanOrEqual(maxStep + 1e-6);
+    expect(Math.abs(p.angle)).toBeLessThan(Math.PI / 2 - 0.4);
+    expect(Math.abs(p.angle)).toBeLessThan(MAX_TURN_RATE * TICK_DT + 0.05);
+  });
+
+  it("uses the default high-resolution arena grids", () => {
+    expect(arenaGridSize("small")).toBe(144);
+    expect(arenaGridSize("normal")).toBe(192);
+    expect(arenaGridSize("large")).toBe(240);
+    const game = createGame(
+      { ...baseSettings, arenaSize: "normal" },
+      [{ id: 1, name: "Ada", color: "#ff4d6d", isBot: false }],
+      { seed: 4 },
+    );
+    expect(game.size).toBe(192);
+    expect(game.homeRadius).toBeGreaterThanOrEqual(10);
+  });
+});
 
 describe("territory capture", () => {
   it("starts each player with a circular home base", () => {
@@ -82,15 +124,15 @@ describe("territory capture", () => {
 
   it("closes a loop and fills the enclosed area", () => {
     const game = makeGame();
-    placeWithHome(game, 1, 16, 24);
-    placeWithHome(game, 2, 34, 24);
+    placeWithHome(game, 1, 32, 48);
+    placeWithHome(game, 2, 68, 48);
     const before = countOwned(game.territory, 1);
 
     drivePath(game, 1, [
-      [26, 24],
-      [26, 34],
-      [16, 34],
-      [16, 24],
+      [52, 48],
+      [52, 68],
+      [32, 68],
+      [32, 48],
     ]);
 
     const after = countOwned(game.territory, 1);
@@ -99,36 +141,53 @@ describe("territory capture", () => {
     expect(game.players[0].trail.length).toBe(0);
   });
 
+  it("captures a loop on the production 192 grid", () => {
+    const game = makeGame({ arenaSize: "normal" }, 192);
+    placeWithHome(game, 1, 70, 96);
+    placeWithHome(game, 2, 130, 96);
+    const before = countOwned(game.territory, 1);
+    drivePath(game, 1, [
+      [96, 96],
+      [96, 122],
+      [70, 122],
+      [70, 96],
+    ]);
+    expect(game.players[0].alive).toBe(true);
+    expect(countOwned(game.territory, 1)).toBeGreaterThan(before + 80);
+    const rle = encodeRle(game.territory);
+    expect(rle.length).toBeLessThan(game.territory.length);
+  });
+
   it("steals enemy territory enclosed by a loop", () => {
-    const game = makeGame({}, 56);
-    placeWithHome(game, 1, 14, 28);
-    placeWithHome(game, 2, 44, 28);
-    paintDisk(game.territory, game.size, 2, 28, 28, 3, game.arenaCx, game.arenaCy, game.arenaRadius);
+    const game = makeGame({}, 112);
+    placeWithHome(game, 1, 28, 56);
+    placeWithHome(game, 2, 88, 56);
+    paintDisk(game.territory, game.size, 2, 56, 56, 6, game.arenaCx, game.arenaCy, game.arenaRadius);
 
     const enemyBefore = countOwned(game.territory, 2);
-    expect(game.territory[idx(game.size, 28, 28)]).toBe(2);
+    expect(game.territory[idx(game.size, 56, 56)]).toBe(2);
 
     drivePath(game, 1, [
-      [20, 20],
-      [36, 20],
-      [36, 36],
-      [20, 36],
-      [14, 28],
+      [40, 40],
+      [72, 40],
+      [72, 72],
+      [40, 72],
+      [28, 56],
     ]);
 
     expect(game.players[0].alive).toBe(true);
     expect(countOwned(game.territory, 2)).toBeLessThan(enemyBefore);
-    expect(game.territory[idx(game.size, 28, 28)]).toBe(1);
+    expect(game.territory[idx(game.size, 56, 56)]).toBe(1);
   });
 
   it("does not fill area when the trail never returns home", () => {
     const game = makeGame();
-    placeWithHome(game, 1, 16, 24);
-    placeWithHome(game, 2, 34, 24);
+    placeWithHome(game, 1, 32, 48);
+    placeWithHome(game, 2, 68, 48);
     const before = countOwned(game.territory, 1);
     drivePath(game, 1, [
-      [24, 24],
-      [24, 32],
+      [50, 48],
+      [50, 64],
     ]);
     expect(game.players[0].trail.length).toBeGreaterThan(0);
     expect(countOwned(game.territory, 1)).toBe(before);
@@ -138,9 +197,9 @@ describe("territory capture", () => {
 describe("collisions", () => {
   it("kills a player whose exposed trail is cut", () => {
     const game = makeGame();
-    placeWithHome(game, 1, 16, 16);
-    placeWithHome(game, 2, 16, 32);
-    driveTo(game, 2, 28, 32);
+    placeWithHome(game, 1, 32, 32);
+    placeWithHome(game, 2, 32, 64);
+    driveTo(game, 2, 58, 64);
     expect(game.players[1].trail.length).toBeGreaterThan(2);
 
     const trailCell = game.players[1].trail[Math.floor(game.players[1].trail.length / 2)];
@@ -148,21 +207,25 @@ describe("collisions", () => {
     const ty = Math.floor(trailCell / game.size) + 0.5;
 
     const hunt: Array<[number, number]> = [
-      [16, 24],
+      [32, 50],
       [tx, ty],
     ];
     for (const [hx, hy] of hunt) {
-      for (let i = 0; i < 500; i++) {
+      for (let i = 0; i < 800; i++) {
         const hunter = game.players[0];
-        if (!hunter.alive || !game.players[1].alive) break;
         const victim = game.players[1];
-        setPlayerAngle(game, 2, victim.x > 27 ? Math.PI : 0);
+        if (!hunter.alive || !victim.alive) break;
+        victim.hasInput = false;
         const dx = hx - hunter.x;
         const dy = hy - hunter.y;
-        if (dx * dx + dy * dy < 0.4) break;
+        if (dx * dx + dy * dy < 0.2) break;
         setPlayerAngle(game, 1, Math.atan2(dy, dx));
         tickGame(game);
       }
+    }
+    for (let i = 0; i < 12 && game.players[1].alive && game.players[0].alive; i++) {
+      game.players[1].hasInput = false;
+      tickGame(game);
     }
 
     expect(game.players[1].alive).toBe(false);
@@ -172,13 +235,13 @@ describe("collisions", () => {
 
   it("kills a player who hits their own trail", () => {
     const game = makeGame();
-    placeWithHome(game, 1, 16, 24);
-    placeWithHome(game, 2, 34, 24);
+    placeWithHome(game, 1, 32, 48);
+    placeWithHome(game, 2, 68, 48);
     drivePath(game, 1, [
-      [26, 24],
-      [26, 34],
-      [16, 34],
-      [26, 34],
+      [52, 48],
+      [52, 68],
+      [32, 68],
+      [52, 68],
     ]);
     expect(game.players[0].alive).toBe(false);
     expect(game.killFeed.some((k) => k.victimId === 1 && k.reason === "self")).toBe(true);
@@ -186,10 +249,10 @@ describe("collisions", () => {
 
   it("kills a player who hits the arena boundary", () => {
     const game = makeGame();
-    placeWithHome(game, 1, 24, 24);
-    placeWithHome(game, 2, 34, 24);
+    placeWithHome(game, 1, 48, 48);
+    placeWithHome(game, 2, 68, 48);
     setPlayerAngle(game, 1, Math.PI);
-    for (let i = 0; i < 500; i++) {
+    for (let i = 0; i < 800; i++) {
       steerIdleHome(game, 1);
       tickGame(game);
       if (!game.players[0].alive) break;
@@ -202,9 +265,9 @@ describe("collisions", () => {
 describe("round modes", () => {
   it("ends a timed round when the clock hits zero and picks the largest territory", () => {
     const game = makeGame({ mode: "timed", durationSec: 1 });
-    placeWithHome(game, 1, 16, 24);
-    placeWithHome(game, 2, 34, 24);
-    paintDisk(game.territory, game.size, 1, 16, 24, 8, game.arenaCx, game.arenaCy, game.arenaRadius);
+    placeWithHome(game, 1, 32, 48);
+    placeWithHome(game, 2, 68, 48);
+    paintDisk(game.territory, game.size, 1, 32, 48, 12, game.arenaCx, game.arenaCy, game.arenaRadius);
     for (let i = 0; i < 40; i++) {
       steerIdleHome(game, -1);
       tickGame(game);
@@ -215,10 +278,10 @@ describe("round modes", () => {
 
   it("respawns after death in timed mode", () => {
     const game = makeGame({ mode: "timed", durationSec: 30 });
-    placeWithHome(game, 1, 24, 24);
-    placeWithHome(game, 2, 34, 30);
+    placeWithHome(game, 1, 48, 48);
+    placeWithHome(game, 2, 68, 60);
     setPlayerAngle(game, 1, Math.PI);
-    for (let i = 0; i < 500; i++) {
+    for (let i = 0; i < 800; i++) {
       steerIdleHome(game, 1);
       tickGame(game);
       if (!game.players[0].alive) break;
@@ -234,10 +297,10 @@ describe("round modes", () => {
 
   it("ends elimination when one player remains and does not respawn", () => {
     const game = makeGame({ mode: "elimination", durationSec: 120 });
-    placeWithHome(game, 1, 24, 18);
-    placeWithHome(game, 2, 24, 30);
+    placeWithHome(game, 1, 48, 36);
+    placeWithHome(game, 2, 48, 60);
     setPlayerAngle(game, 2, 0);
-    for (let i = 0; i < 500; i++) {
+    for (let i = 0; i < 800; i++) {
       steerIdleHome(game, 2);
       tickGame(game);
       if (game.phase === "ended") break;

@@ -115,7 +115,12 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
           const fit = Math.min(rect.width, rect.height) / (snap.arenaRadius * 2.35);
           camRef.current.zoom = fit;
         } else if (you) {
-          followCamera(camRef.current, you.x, you.y, Math.max(14, Math.min(rect.width, rect.height) / 22));
+          followCamera(
+            camRef.current,
+            you.x,
+            you.y,
+            Math.max(10, Math.min(rect.width, rect.height) / 22) * (128 / snap.gridSize),
+          );
         }
 
         if (snap.killFeed.length > lastKills.current) {
@@ -229,32 +234,39 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
               onPointerDown={(e) => {
                 if (joystickMode) return;
                 const r = e.currentTarget.getBoundingClientRect();
-                if (window.matchMedia("(pointer: coarse)").matches) {
+                const coarse = e.pointerType === "touch" || window.matchMedia("(pointer: coarse)").matches;
+                if (coarse) {
                   (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
                   steerRef.current.pointer = { x: e.clientX, y: e.clientY };
                   steerRef.current.joy = { x: 0, y: 0 };
                   setThumb({ x: e.clientX - r.left, y: e.clientY - r.top });
                 } else {
+                  steerRef.current.joy = null;
                   steerRef.current.pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
                 }
               }}
               onPointerMove={(e) => {
                 if (joystickMode) return;
                 const r = e.currentTarget.getBoundingClientRect();
-                if (window.matchMedia("(pointer: coarse)").matches && steerRef.current.pointer) {
+                const coarse = e.pointerType === "touch" || window.matchMedia("(pointer: coarse)").matches;
+                if (coarse && steerRef.current.pointer) {
                   const dx = e.clientX - steerRef.current.pointer.x;
                   const dy = e.clientY - steerRef.current.pointer.y;
                   const mag = Math.hypot(dx, dy) || 1;
                   steerRef.current.joy = { x: dx / Math.max(36, mag), y: dy / Math.max(36, mag) };
                   setThumb({ x: e.clientX - r.left, y: e.clientY - r.top });
-                } else {
+                } else if (!coarse) {
+                  steerRef.current.joy = null;
                   steerRef.current.pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
                 }
               }}
-              onPointerUp={() => {
-                steerRef.current.pointer = null;
-                steerRef.current.joy = null;
-                setThumb(null);
+              onPointerUp={(e) => {
+                const coarse = e.pointerType === "touch" || window.matchMedia("(pointer: coarse)").matches;
+                if (coarse) {
+                  steerRef.current.pointer = null;
+                  steerRef.current.joy = null;
+                  setThumb(null);
+                }
               }}
               onPointerCancel={() => {
                 steerRef.current.pointer = null;

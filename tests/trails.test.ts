@@ -20,7 +20,7 @@ function makeGame(): GameState {
       { id: 1, name: "Ada", color: "#ff4d6d", isBot: false },
       { id: 2, name: "Bo", color: "#3a86ff", isBot: false },
     ],
-    { gridSize: 48, seed: 2 },
+    { gridSize: 96, seed: 2 },
   );
 }
 
@@ -33,6 +33,8 @@ function placeWithHome(game: GameState, playerId: number, x: number, y: number) 
   p.spawnX = x;
   p.spawnY = y;
   p.hasInput = true;
+  p.angle = 0;
+  p.targetAngle = 0;
   paintDisk(
     game.territory,
     game.size,
@@ -49,10 +51,10 @@ function placeWithHome(game: GameState, playerId: number, x: number, y: number) 
 describe("continuous trail path", () => {
   it("records world-space points while a player is outside home", () => {
     const game = makeGame();
-    placeWithHome(game, 1, 16, 24);
-    placeWithHome(game, 2, 34, 24);
+    placeWithHome(game, 1, 32, 48);
+    placeWithHome(game, 2, 68, 48);
     setPlayerAngle(game, 1, 0);
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 28; i++) {
       setPlayerAngle(game, 2, Math.atan2(game.players[1].spawnY - game.players[1].y, game.players[1].spawnX - game.players[1].x));
       tickGame(game);
     }
@@ -70,21 +72,21 @@ describe("continuous trail path", () => {
 
   it("clears the ribbon path when a loop closes", () => {
     const game = makeGame();
-    placeWithHome(game, 1, 16, 24);
-    placeWithHome(game, 2, 34, 24);
+    placeWithHome(game, 1, 32, 48);
+    placeWithHome(game, 2, 68, 48);
     const waypoints: Array<[number, number]> = [
-      [26, 24],
-      [26, 34],
-      [16, 34],
-      [16, 24],
+      [52, 48],
+      [52, 68],
+      [32, 68],
+      [32, 48],
     ];
     for (const [tx, ty] of waypoints) {
-      for (let i = 0; i < 500; i++) {
+      for (let i = 0; i < 800; i++) {
         const p = game.players[0];
         if (!p.alive) break;
         const dx = tx - p.x;
         const dy = ty - p.y;
-        if (dx * dx + dy * dy < 0.4) break;
+        if (dx * dx + dy * dy < 0.85) break;
         setPlayerAngle(game, 1, Math.atan2(dy, dx));
         setPlayerAngle(game, 2, Math.atan2(game.players[1].spawnY - game.players[1].y, game.players[1].spawnX - game.players[1].x));
         tickGame(game);

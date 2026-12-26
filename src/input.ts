@@ -25,7 +25,9 @@ export function angleFromSteer(
   if (steer.keys.has("arrowdown") || steer.keys.has("s")) ky += 1;
   if (kx || ky) return Math.atan2(ky, kx);
   if (steer.pointer && playerScreen) {
-    return Math.atan2(steer.pointer.y - playerScreen.y, steer.pointer.x - playerScreen.x);
+    const dx = steer.pointer.x - playerScreen.x;
+    const dy = steer.pointer.y - playerScreen.y;
+    if (dx * dx + dy * dy > 16) return Math.atan2(dy, dx);
   }
   return steer.angle;
 }

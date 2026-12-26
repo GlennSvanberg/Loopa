@@ -1,3 +1,4 @@
+import { extractOwnerContours, type Point } from "../shared/contours";
 import type { GameSnapshot, PublicPlayer } from "../shared/types";
 
 export interface Particle {
@@ -7,6 +8,10 @@ export interface Particle {
   vy: number;
   life: number;
   color: string;
+  spin: number;
+  rot: number;
+  w: number;
+  h: number;
 }
 
 export interface Camera {
@@ -15,10 +20,21 @@ export interface Camera {
   zoom: number;
 }
 
+interface VisualPlayer {
+  angle: number;
+  squash: number;
+}
+
 const COLOR_CACHE = new Map<number, string>();
+const visualPlayers = new Map<number, VisualPlayer>();
+const contourCache = new Map<string, Point[][]>();
+let cachedTerritoryVersion = -1;
+let pulse = 0;
+let lastPulseVersion = -1;
+const lastPct = new Map<number, number>();
 
 export function colorForOwner(players: PublicPlayer[], owner: number): string {
-  if (owner === 0) return "#efe4cc";
+  if (owner === 0) return "#f6f0e4";
   const cached = COLOR_CACHE.get(owner);
   const found = players.find((p) => p.id === owner)?.color;
   if (found) {
@@ -26,6 +42,78 @@ export function colorForOwner(players: PublicPlayer[], owner: number): string {
     return found;
   }
   return cached ?? "#999";
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const h = hex.replace("#", "");
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+
+function shade(hex: string, amount: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  const mix = (c: number) => Math.max(0, Math.min(255, Math.round(c + amount)));
+  return `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})`;
+}
+
+function rgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function lerpAngle(from: number, to: number, t: number): number {
+  let d = to - from;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return from + d * t;
+}
+
+function contoursFor(snap: GameSnapshot, owner: number): Point[][] {
+  if (cachedTerritoryVersion !== snap.territoryVersion) {
+    contourCache.clear();
+    cachedTerritoryVersion = snap.territoryVersion;
+  }
+  const key = `${snap.territoryVersion}:${owner}:${snap.gridSize}`;
+  const hit = contourCache.get(key);
+  if (hit) return hit;
+  const loops = extractOwnerContours(snap.territory, snap.gridSize, owner, { smoothIterations: 4 });
+  contourCache.set(key, loops);
+  return loops;
+}
+
+function addLoops(ctx: CanvasRenderingContext2D, loops: Point[][]) {
+  ctx.beginPath();
+  for (const loop of loops) {
+    const pts = loop.length > 1 && Math.hypot(loop[0].x - loop[loop.length - 1].x, loop[0].y - loop[loop.length - 1].y) < 1e-6
+      ? loop.slice(0, -1)
+      : loop;
+    if (pts.length < 3) continue;
+    const last = pts[pts.length - 1];
+    ctx.moveTo((last.x + pts[0].x) / 2, (last.y + pts[0].y) / 2);
+    for (let i = 0; i < pts.length; i++) {
+      const curr = pts[i];
+      const next = pts[(i + 1) % pts.length];
+      ctx.quadraticCurveTo(curr.x, curr.y, (curr.x + next.x) / 2, (curr.y + next.y) / 2);
+    }
+    ctx.closePath();
+  }
+}
+
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
 }
 
 export function drawGame(
@@ -40,8 +128,22 @@ export function drawGame(
   const width = ctx.canvas.clientWidth || ctx.canvas.width;
   const height = ctx.canvas.clientHeight || ctx.canvas.height;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = "#efe4cc";
+  ctx.fillStyle = "#d9d0c0";
   ctx.fillRect(0, 0, width, height);
+
+  if (snap.territoryVersion !== lastPulseVersion) {
+    if (lastPulseVersion >= 0) {
+      for (const p of snap.players) {
+        const prev = lastPct.get(p.id) ?? p.pct;
+        if (p.pct > prev + 0.15) pulse = 1;
+        lastPct.set(p.id, p.pct);
+      }
+    } else {
+      for (const p of snap.players) lastPct.set(p.id, p.pct);
+    }
+    lastPulseVersion = snap.territoryVersion;
+  }
+  pulse *= 0.86;
 
   const scale = camera.zoom;
   ctx.setTransform(
@@ -53,27 +155,25 @@ export function drawGame(
     dpr * (height / 2 - camera.y * scale),
   );
 
-  // Studio floor
-  ctx.fillStyle = "#e7d7b8";
-  ctx.fillRect(-40, -40, snap.gridSize + 80, snap.gridSize + 80);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(snap.arenaCx + 0.15, snap.arenaCy + 0.55, snap.arenaRadius + 0.2, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(40, 28, 12, 0.16)";
+  ctx.fill();
+  ctx.restore();
 
   ctx.save();
   ctx.beginPath();
-  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius + 0.4, 0, Math.PI * 2);
+  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius, 0, Math.PI * 2);
   ctx.clip();
 
-  ctx.fillStyle = "#f7f0de";
+  ctx.fillStyle = "#f7f3ea";
   ctx.fillRect(0, 0, snap.gridSize, snap.gridSize);
 
-  const img = territoryImage(snap);
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(img, 0, 0);
-
-  // paper grid
-  ctx.strokeStyle = "rgba(80, 60, 30, 0.08)";
-  ctx.lineWidth = 0.04;
+  ctx.strokeStyle = "rgba(90, 74, 48, 0.07)";
+  ctx.lineWidth = 0.035;
   ctx.beginPath();
-  for (let i = 0; i <= snap.gridSize; i++) {
+  for (let i = 0; i <= snap.gridSize; i += 2) {
     ctx.moveTo(i, 0);
     ctx.lineTo(i, snap.gridSize);
     ctx.moveTo(0, i);
@@ -81,139 +181,169 @@ export function drawGame(
   }
   ctx.stroke();
 
-  // trails
+  const owners = [...new Set(snap.players.map((p) => p.id))];
+  for (const owner of owners) {
+    const player = snap.players.find((p) => p.id === owner);
+    if (!player) continue;
+    const loops = contoursFor(snap, owner);
+    if (loops.length === 0) continue;
+
+    ctx.save();
+    ctx.translate(0, 0.22);
+    addLoops(ctx, loops);
+    ctx.fillStyle = shade(player.color, -48);
+    ctx.fill("evenodd");
+    ctx.restore();
+
+    addLoops(ctx, loops);
+    ctx.fillStyle = player.color;
+    ctx.globalAlpha = 0.96;
+    ctx.fill("evenodd");
+    ctx.globalAlpha = 1;
+
+    addLoops(ctx, loops);
+    ctx.strokeStyle = "rgba(255,255,255,0.42)";
+    ctx.lineWidth = 0.08;
+    ctx.stroke();
+    addLoops(ctx, loops);
+    ctx.strokeStyle = shade(player.color, -28);
+    ctx.lineWidth = 0.045;
+    ctx.stroke();
+
+    if (pulse > 0.04) {
+      addLoops(ctx, loops);
+      ctx.strokeStyle = rgba("#ffffff", 0.18 + pulse * 0.45);
+      ctx.lineWidth = 0.12 + pulse * 0.18;
+      ctx.stroke();
+    }
+  }
+
   for (const p of snap.players) {
     if (!p.alive) continue;
-    ctx.fillStyle = p.color;
-    ctx.globalAlpha = 0.95;
-    for (let i = 0; i < snap.trailOwner.length; i++) {
-      if (snap.trailOwner[i] !== p.id) continue;
-      const x = i % snap.gridSize;
-      const y = Math.floor(i / snap.gridSize);
-      ctx.fillRect(x, y, 1, 1);
-    }
+    const path = p.trailPath ?? [];
+    if (path.length === 0 && !p.outside) continue;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    const start = path[0] ?? { x: p.x, y: p.y };
+    ctx.moveTo(start.x, start.y);
+    for (let i = 1; i < path.length; i++) ctx.lineTo(path[i].x, path[i].y);
+    ctx.lineTo(p.x, p.y);
+    ctx.strokeStyle = shade(p.color, -36);
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 0.92;
+    ctx.stroke();
+    ctx.strokeStyle = p.color;
+    ctx.globalAlpha = 0.82;
+    ctx.lineWidth = 0.68;
+    ctx.stroke();
     ctx.globalAlpha = 1;
   }
 
   ctx.restore();
 
-  // arena rim
   ctx.beginPath();
-  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius + 0.4, 0, Math.PI * 2);
-  ctx.strokeStyle = "#1c1712";
-  ctx.lineWidth = 0.55;
+  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius, 0, Math.PI * 2);
+  ctx.strokeStyle = "#2a241c";
+  ctx.lineWidth = 0.42;
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius + 1.15, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(28,23,18,0.18)";
-  ctx.lineWidth = 0.35;
+  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius + 0.55, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(42,36,28,0.16)";
+  ctx.lineWidth = 0.28;
   ctx.stroke();
 
   for (const p of snap.players) {
     if (!p.alive) continue;
+    let vis = visualPlayers.get(p.id);
+    if (!vis) {
+      vis = { angle: p.angle, squash: 1 };
+      visualPlayers.set(p.id, vis);
+    }
+    const prev = vis.angle;
+    vis.angle = lerpAngle(vis.angle, p.angle, 0.28);
+    const turn = Math.abs(lerpAngle(0, vis.angle - prev, 1));
+    vis.squash += ((turn > 0.08 ? 0.9 : 1) - vis.squash) * 0.2;
+
     ctx.save();
     ctx.translate(p.x, p.y);
-    ctx.rotate(p.angle);
-    ctx.fillStyle = "rgba(28,23,18,0.18)";
-    ctx.beginPath();
-    ctx.ellipse(0.12, 0.18, 1.15, 1.15, 0, 0, Math.PI * 2);
+    ctx.rotate(vis.angle);
+    ctx.scale(1.08, vis.squash);
+    ctx.fillStyle = "rgba(28,23,18,0.22)";
+    roundRectPath(ctx, -0.92, -0.78, 1.95, 1.7, 0.48);
+    ctx.fill();
+    ctx.fillStyle = shade(p.color, -42);
+    roundRectPath(ctx, -1.02, -0.78, 2.04, 1.78, 0.5);
     ctx.fill();
     ctx.fillStyle = p.color;
-    ctx.beginPath();
-    ctx.arc(0, 0, 1.05, 0, Math.PI * 2);
+    roundRectPath(ctx, -1.02, -0.98, 2.04, 1.78, 0.5);
     ctx.fill();
-    ctx.lineWidth = 0.16;
-    ctx.strokeStyle = "#1c1712";
+    ctx.strokeStyle = "rgba(255,255,255,0.55)";
+    ctx.lineWidth = 0.08;
     ctx.stroke();
-    ctx.fillStyle = "#1c1712";
-    ctx.beginPath();
-    ctx.moveTo(1.15, 0);
-    ctx.lineTo(0.35, 0.38);
-    ctx.lineTo(0.35, -0.38);
-    ctx.closePath();
+    ctx.fillStyle = "rgba(255,255,255,0.28)";
+    roundRectPath(ctx, -0.72, -0.78, 1.15, 0.42, 0.2);
     ctx.fill();
     ctx.restore();
 
-    ctx.font = `${overview ? 2.1 : 1.7}px Outfit, Nunito, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.lineWidth = 0.28;
-    ctx.strokeStyle = "rgba(255,250,240,0.9)";
-    ctx.fillStyle = "#1c1712";
-    ctx.strokeText(p.name, p.x, p.y - 1.7);
-    ctx.fillText(p.name, p.x, p.y - 1.7);
-
     if (youId === p.id) {
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 1.45, 0, Math.PI * 2);
-      ctx.strokeStyle = "#1c1712";
-      ctx.lineWidth = 0.12;
+      ctx.arc(p.x, p.y, 1.55 + pulse * 0.35, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(28,23,18,0.55)";
+      ctx.lineWidth = 0.1;
       ctx.stroke();
     }
   }
 
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.lineJoin = "round";
+  ctx.miterLimit = 2;
+  if ("letterSpacing" in ctx) {
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "0.02em";
+  }
+  for (const p of snap.players) {
+    if (!p.alive) continue;
+    const sx = width / 2 + (p.x - camera.x) * scale;
+    const sy = height / 2 + (p.y - camera.y) * scale;
+    const fontPx = overview ? 13 : 15;
+    const lift = Math.max(overview ? 18 : 28, scale * 1.7);
+    ctx.font = `800 ${fontPx}px Outfit, Nunito, sans-serif`;
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = "rgba(255,255,255,0.98)";
+    ctx.fillStyle = "#1c1712";
+    ctx.strokeText(p.name, sx, sy - lift);
+    ctx.fillText(p.name, sx, sy - lift);
+  }
+
   for (const pt of particles) {
+    ctx.save();
     ctx.globalAlpha = Math.max(0, pt.life);
+    ctx.translate(pt.x * scale + width / 2 - camera.x * scale, pt.y * scale + height / 2 - camera.y * scale);
+    ctx.rotate(pt.rot);
     ctx.fillStyle = pt.color;
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, 0.28, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(-pt.w / 2, -pt.h / 2, pt.w, pt.h);
+    ctx.restore();
     ctx.globalAlpha = 1;
   }
 }
 
-let cachedVersion = -1;
-let cachedCanvas: HTMLCanvasElement | null = null;
-
-function territoryImage(snap: GameSnapshot): HTMLCanvasElement {
-  if (cachedCanvas && cachedVersion === snap.territoryVersion && cachedCanvas.width === snap.gridSize) {
-    return cachedCanvas;
-  }
-  const canvas = cachedCanvas ?? document.createElement("canvas");
-  canvas.width = snap.gridSize;
-  canvas.height = snap.gridSize;
-  const c = canvas.getContext("2d")!;
-  const img = c.createImageData(snap.gridSize, snap.gridSize);
-  const data = img.data;
-  const colors = new Map<number, [number, number, number]>();
-  for (const p of snap.players) colors.set(p.id, hexToRgb(p.color));
-  for (let i = 0; i < snap.territory.length; i++) {
-    const owner = snap.territory[i];
-    const o = i * 4;
-    if (owner === 0) {
-      data[o] = 247;
-      data[o + 1] = 240;
-      data[o + 2] = 222;
-      data[o + 3] = 255;
-    } else {
-      const rgb = colors.get(owner) ?? [180, 180, 180];
-      data[o] = rgb[0];
-      data[o + 1] = rgb[1];
-      data[o + 2] = rgb[2];
-      data[o + 3] = 235;
-    }
-  }
-  c.putImageData(img, 0, 0);
-  cachedCanvas = canvas;
-  cachedVersion = snap.territoryVersion;
-  return canvas;
-}
-
-function hexToRgb(hex: string): [number, number, number] {
-  const h = hex.replace("#", "");
-  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
-}
-
 export function burst(particles: Particle[], x: number, y: number, color: string) {
-  for (let i = 0; i < 22; i++) {
-    const a = (Math.PI * 2 * i) / 22;
-    const sp = 2 + Math.random() * 5;
+  for (let i = 0; i < 28; i++) {
+    const a = (Math.PI * 2 * i) / 28 + Math.random() * 0.2;
+    const sp = 2.4 + Math.random() * 6.2;
     particles.push({
       x,
       y,
       vx: Math.cos(a) * sp,
       vy: Math.sin(a) * sp,
       life: 1,
-      color,
+      color: i % 3 === 0 ? "#fffaf0" : color,
+      spin: (Math.random() - 0.5) * 10,
+      rot: Math.random() * Math.PI,
+      w: 3.2 + Math.random() * 3.4,
+      h: 1.6 + Math.random() * 2.2,
     });
   }
 }
@@ -222,7 +352,9 @@ export function stepParticles(particles: Particle[], dt: number) {
   for (const p of particles) {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.life -= dt * 1.8;
+    p.vy += 4.5 * dt;
+    p.rot += p.spin * dt;
+    p.life -= dt * 1.55;
   }
   for (let i = particles.length - 1; i >= 0; i--) {
     if (particles[i].life <= 0) particles.splice(i, 1);

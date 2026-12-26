@@ -86,6 +86,12 @@ describe("paper.io death rules", () => {
     const game = makeGame();
     placeWithHome(game, 1, 36, 48);
     placeWithHome(game, 2, 60, 48);
+    forcePlayer(game, 1, 42, 48);
+    forcePlayer(game, 2, 54, 48);
+    game.players[0].outside = true;
+    game.players[1].outside = true;
+    game.players[0].trail = [];
+    game.players[1].trail = [];
     game.players[0].angle = 0;
     game.players[0].targetAngle = 0;
     game.players[1].angle = Math.PI;

@@ -242,7 +242,7 @@ describe("collisions", () => {
     expect(game.killFeed.some((k) => k.victimId === 2 && k.reason === "cut")).toBe(true);
   });
 
-  it("kills a player who hits their own trail", () => {
+  it("stays alive when crossing its own exposed trail", () => {
     const game = makeGame();
     placeWithHome(game, 1, 32, 48);
     placeWithHome(game, 2, 68, 48);
@@ -253,8 +253,9 @@ describe("collisions", () => {
       [32, 62],
       [64, 62],
     ]);
-    expect(game.players[0].alive).toBe(false);
-    expect(game.killFeed.some((k) => k.victimId === 1 && k.reason === "self")).toBe(true);
+    expect(game.players[0].alive).toBe(true);
+    expect(game.killFeed.some((k) => k.victimId === 1 && k.reason === "self")).toBe(false);
+    expect(game.players[0].deathReason).toBeNull();
   });
 
   it("keeps a player alive when driving straight into the arena wall", () => {
@@ -445,15 +446,18 @@ describe("round modes", () => {
 
   it("respawns after death in timed mode", () => {
     const game = makeGame({ mode: "timed", durationSec: 30 });
-    placeWithHome(game, 1, 32, 48);
+    placeWithHome(game, 1, 32, 32);
     placeWithHome(game, 2, 68, 48);
-    drivePath(game, 1, [
-      [58, 48],
-      [58, 78],
-      [32, 78],
-      [32, 62],
-      [64, 62],
-    ]);
+    driveTo(game, 1, 58, 64);
+    expect(game.players[0].trail.length).toBeGreaterThan(2);
+    const trailCell = game.players[0].trail[Math.floor(game.players[0].trail.length / 2)];
+    const tx = (trailCell % game.size) + 0.5;
+    const ty = Math.floor(trailCell / game.size) + 0.5;
+    driveTo(game, 2, tx, ty);
+    for (let i = 0; i < 12 && game.players[0].alive; i++) {
+      game.players[0].hasInput = false;
+      tickGame(game);
+    }
     expect(game.players[0].alive).toBe(false);
     for (let i = 0; i < 90; i++) {
       steerIdleHome(game, 1);
@@ -465,15 +469,33 @@ describe("round modes", () => {
 
   it("ends elimination when one player remains and does not respawn", () => {
     const game = makeGame({ mode: "elimination", durationSec: 120 });
-    placeWithHome(game, 1, 48, 36);
-    placeWithHome(game, 2, 32, 60);
-    drivePath(game, 2, [
-      [58, 60],
-      [58, 82],
-      [32, 82],
-      [32, 70],
-      [64, 70],
-    ]);
+    placeWithHome(game, 1, 32, 32);
+    placeWithHome(game, 2, 32, 64);
+    driveTo(game, 2, 58, 64);
+    expect(game.players[1].trail.length).toBeGreaterThan(2);
+    const trailCell = game.players[1].trail[Math.floor(game.players[1].trail.length / 2)];
+    const tx = (trailCell % game.size) + 0.5;
+    const ty = Math.floor(trailCell / game.size) + 0.5;
+    for (const [hx, hy] of [
+      [32, 50],
+      [tx, ty],
+    ] as Array<[number, number]>) {
+      for (let i = 0; i < 800; i++) {
+        const hunter = game.players[0];
+        const victim = game.players[1];
+        if (!hunter.alive || !victim.alive) break;
+        victim.hasInput = false;
+        const dx = hx - hunter.x;
+        const dy = hy - hunter.y;
+        if (dx * dx + dy * dy < 0.2) break;
+        setPlayerAngle(game, 1, Math.atan2(dy, dx));
+        tickGame(game);
+      }
+    }
+    for (let i = 0; i < 12 && game.players[1].alive; i++) {
+      game.players[1].hasInput = false;
+      tickGame(game);
+    }
     expect(game.players[1].alive).toBe(false);
     expect(game.phase).toBe("ended");
     expect(game.winnerIds).toEqual([1]);

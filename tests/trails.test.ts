@@ -57,7 +57,7 @@ describe("continuous trail path", () => {
     placeWithHome(game, 2, 68, 48);
     const version = game.territoryVersion;
     setPlayerAngle(game, 1, 0);
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < 40; i++) {
       setPlayerAngle(game, 2, Math.atan2(game.players[1].spawnY - game.players[1].y, game.players[1].spawnX - game.players[1].x));
       tickGame(game);
     }

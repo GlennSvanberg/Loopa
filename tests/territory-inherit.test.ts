@@ -143,7 +143,7 @@ describe("territory inheritance on trail cut", () => {
     expect(countOwned(game.territory, 2)).toBeGreaterThan(20);
   });
 
-  it("clears territory and trail to neutral on self-trail death", () => {
+  it("keeps territory when crossing its own exposed trail", () => {
     const game = makeGame();
     placeWithHome(game, 1, 32, 48);
     placeWithHome(game, 2, 68, 48);
@@ -180,8 +180,8 @@ describe("territory inheritance on trail cut", () => {
       [64, 62],
     ]);
 
-    expect(game.players[0].alive).toBe(false);
-    expect(game.killFeed.some((k) => k.victimId === 1 && k.reason === "self")).toBe(true);
-    expect(countOwned(game.territory, 1)).toBe(0);
+    expect(game.players[0].alive).toBe(true);
+    expect(game.killFeed.some((k) => k.victimId === 1 && k.reason === "self")).toBe(false);
+    expect(countOwned(game.territory, 1)).toBe(ownedBefore);
   });
 });

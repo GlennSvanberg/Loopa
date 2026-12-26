@@ -19,6 +19,7 @@ import { interpolateSnapshots } from "../interpolate";
 import { LocalSession, NetSession, wsBase, type SessionView } from "../session";
 import { DEFAULT_SETTINGS, PLAYER_COLORS, type LobbySettings } from "../../shared/types";
 import { isValidRoomCode, normalizeRoomCode } from "../../shared/rooms";
+import { useVisualViewportHeight } from "../viewport";
 
 function isPhone() {
   return window.matchMedia("(max-width: 820px), (pointer: coarse)").matches;
@@ -48,6 +49,7 @@ function killFeedText(event: {
 }
 
 export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolean }) {
+  useVisualViewportHeight();
   const { code: rawCode } = useParams();
   const nav = useNavigate();
   const code = rawCode ? normalizeRoomCode(rawCode) : null;
@@ -233,6 +235,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
   }
 
   const joystickMode = Boolean(view.tvMode && !tv && isPhone() && !mapOnPhone && view.phase !== "lobby");
+  const arenaFullscreen = view.phase !== "lobby" || tv;
   const youLobby = view.lobbyPlayers.find((p) => p.id === view.you);
   const isHost = view.you === view.hostId && view.you !== 0;
   const snap = view.snapshot;
@@ -242,7 +245,11 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
 
   return (
     <div
-      className={`arcade-bg relative ${view.phase === "lobby" && !tv ? "min-h-full overflow-auto" : "h-full overflow-hidden"}`}
+      className={`arcade-bg relative ${
+        arenaFullscreen
+          ? "viewport-fill"
+          : "min-h-[var(--loopa-vh,100dvh)] h-auto overflow-auto"
+      }`}
       data-testid={tv ? "tv-view" : "play-view"}
     >
       {view.phase === "lobby" && !tv && (
@@ -667,7 +674,8 @@ function Hud({
       </div>
       {feed.length > 0 && (
         <div
-          className="pointer-events-none absolute bottom-3 left-2 z-10 flex max-w-[min(70vw,16rem)] flex-col gap-1"
+          className="pointer-events-none absolute left-2 z-10 flex max-w-[min(70vw,16rem)] flex-col gap-1"
+          style={{ bottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))" }}
           data-testid="kill-feed"
         >
           {feed.map((k, i) => {
@@ -690,9 +698,14 @@ function Hud({
           ref={minimapRef}
           data-testid="minimap"
           aria-hidden="true"
-          className={`minimap-frame pointer-events-none absolute z-10 rounded-full ${
-            tv ? "bottom-[8.6rem] right-3 h-[128px] w-[128px]" : "bottom-3 right-3 h-24 w-24 md:h-32 md:w-32"
+          className={`minimap-frame pointer-events-none absolute right-3 z-10 rounded-full ${
+            tv ? "h-[128px] w-[128px]" : "h-24 w-24 md:h-32 md:w-32"
           }`}
+          style={{
+            bottom: tv
+              ? "max(8.6rem, calc(8.6rem + env(safe-area-inset-bottom, 0px)))"
+              : "max(0.75rem, env(safe-area-inset-bottom, 0px))",
+          }}
         />
       )}
       {tv && (

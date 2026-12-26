@@ -1,3 +1,5 @@
+import { circleArenaShape, isInsideArena, type ArenaShape } from "./arena";
+
 export function idx(size: number, x: number, y: number): number {
   return y * size + x;
 }
@@ -10,18 +12,26 @@ export function cellCenter(x: number, y: number): { x: number; y: number } {
   return { x: x + 0.5, y: y + 0.5 };
 }
 
+function resolveArenaShape(
+  shapeOrCx: ArenaShape | number,
+  cy?: number,
+  radius?: number,
+): ArenaShape {
+  if (typeof shapeOrCx === "object") return shapeOrCx;
+  return circleArenaShape(shapeOrCx, cy ?? 0, radius ?? 0);
+}
+
 export function insideArena(
   size: number,
   x: number,
   y: number,
-  cx: number,
-  cy: number,
-  radius: number,
+  shapeOrCx: ArenaShape | number,
+  cy?: number,
+  radius?: number,
 ): boolean {
   if (!inBounds(size, x, y)) return false;
-  const dx = x + 0.5 - cx;
-  const dy = y + 0.5 - cy;
-  return dx * dx + dy * dy <= radius * radius;
+  const shape = resolveArenaShape(shapeOrCx, cy, radius);
+  return isInsideArena(x + 0.5, y + 0.5, shape);
 }
 
 export function countOwned(territory: Uint8Array, owner: number): number {
@@ -169,14 +179,15 @@ export function cellTouchesComponentOrOwner(
 
 export function countArenaCells(
   size: number,
-  cx: number,
-  cy: number,
-  radius: number,
+  shapeOrCx: ArenaShape | number,
+  cy?: number,
+  radius?: number,
 ): number {
+  const shape = resolveArenaShape(shapeOrCx, cy, radius);
   let n = 0;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      if (insideArena(size, x, y, cx, cy, radius)) n++;
+      if (insideArena(size, x, y, shape)) n++;
     }
   }
   return n;
@@ -189,10 +200,11 @@ export function paintDisk(
   cx: number,
   cy: number,
   radius: number,
-  arenaCx: number,
-  arenaCy: number,
-  arenaRadius: number,
+  arenaCx: number | ArenaShape,
+  arenaCy?: number,
+  arenaRadius?: number,
 ): void {
+  const shape = resolveArenaShape(arenaCx, arenaCy, arenaRadius);
   const r2 = radius * radius;
   const minX = Math.max(0, Math.floor(cx - radius - 1));
   const maxX = Math.min(size - 1, Math.ceil(cx + radius + 1));
@@ -200,7 +212,7 @@ export function paintDisk(
   const maxY = Math.min(size - 1, Math.ceil(cy + radius + 1));
   for (let y = minY; y <= maxY; y++) {
     for (let x = minX; x <= maxX; x++) {
-      if (!insideArena(size, x, y, arenaCx, arenaCy, arenaRadius)) continue;
+      if (!insideArena(size, x, y, shape)) continue;
       const dx = x + 0.5 - cx;
       const dy = y + 0.5 - cy;
       if (dx * dx + dy * dy <= r2) {
@@ -273,10 +285,11 @@ export function captureLoop(
   size: number,
   playerId: number,
   trail: number[],
-  arenaCx: number,
-  arenaCy: number,
-  arenaRadius: number,
+  arenaCx: number | ArenaShape,
+  arenaCy?: number,
+  arenaRadius?: number,
 ): number {
+  const shape = resolveArenaShape(arenaCx, arenaCy, arenaRadius);
   for (const cell of trail) {
     territory[cell] = playerId;
     if (trailOwner[cell] === playerId) trailOwner[cell] = 0;
@@ -310,20 +323,20 @@ export function captureLoop(
   }
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      if (!insideArena(size, x, y, arenaCx, arenaCy, arenaRadius)) {
+      if (!insideArena(size, x, y, shape)) {
         tryEnqueue(x, y);
       }
     }
   }
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      if (!insideArena(size, x, y, arenaCx, arenaCy, arenaRadius)) continue;
+      if (!insideArena(size, x, y, shape)) continue;
       if (territory[idx(size, x, y)] === playerId) continue;
       const touchesOutside =
-        !insideArena(size, x + 1, y, arenaCx, arenaCy, arenaRadius) ||
-        !insideArena(size, x - 1, y, arenaCx, arenaCy, arenaRadius) ||
-        !insideArena(size, x, y + 1, arenaCx, arenaCy, arenaRadius) ||
-        !insideArena(size, x, y - 1, arenaCx, arenaCy, arenaRadius);
+        !insideArena(size, x + 1, y, shape) ||
+        !insideArena(size, x - 1, y, shape) ||
+        !insideArena(size, x, y + 1, shape) ||
+        !insideArena(size, x, y - 1, shape);
       if (touchesOutside) tryEnqueue(x, y);
     }
   }
@@ -342,7 +355,7 @@ export function captureLoop(
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const i = idx(size, x, y);
-      if (!insideArena(size, x, y, arenaCx, arenaCy, arenaRadius)) continue;
+      if (!insideArena(size, x, y, shape)) continue;
       if (outside[i]) continue;
       if (territory[i] !== playerId) {
         territory[i] = playerId;

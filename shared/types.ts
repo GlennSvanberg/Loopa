@@ -1,3 +1,6 @@
+import type { ArenaShape } from "./arena";
+export type { ArenaShape, ArenaShapeKind } from "./arena";
+
 export type ArenaSize = "small" | "normal" | "large";
 export type Speed = "calm" | "normal" | "fast";
 export type RoundMode = "timed" | "elimination";
@@ -59,6 +62,7 @@ export interface GameSnapshot {
   arenaCx: number;
   arenaCy: number;
   arenaRadius: number;
+  arenaShape: ArenaShape;
   territoryVersion: number;
   territory: Uint8Array;
   trailOwner: Uint8Array;

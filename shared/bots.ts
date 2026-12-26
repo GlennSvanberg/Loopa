@@ -1,6 +1,12 @@
-import { idx, insideArena } from "./grid";
+import {
+  clampToPlayableShape,
+  isInsidePlayable,
+  outwardNormal,
+  playableBoundaryDistance,
+} from "./arena";
+import { idx } from "./grid";
 import type { BotDifficulty } from "./types";
-import { playableRadius, type GameState, type SimPlayer } from "./engine";
+import { type GameState, type SimPlayer } from "./engine";
 
 function angDiff(a: number, b: number): number {
   return Math.atan2(Math.sin(a - b), Math.cos(a - b));
@@ -163,26 +169,19 @@ function nearestHomeCell(game: GameState, bot: SimPlayer): { x: number; y: numbe
 }
 
 function wallAvoid(game: GameState, bot: SimPlayer): number | null {
-  const maxDist = playableRadius(game.arenaRadius);
-  const fromCenter = Math.hypot(bot.x - game.arenaCx, bot.y - game.arenaCy);
   const look = Math.max(4.4, 4.4 * (game.size / 128));
   const nx = bot.x + Math.cos(bot.angle) * look;
   const ny = bot.y + Math.sin(bot.angle) * look;
-  const dx = nx - game.arenaCx;
-  const dy = ny - game.arenaCy;
-  const lookDistSq = dx * dx + dy * dy;
-  const hugging = fromCenter > maxDist - 2.6;
-  if (!hugging && lookDistSq < (maxDist - 1.6) ** 2) {
-    const cx = Math.floor(nx);
-    const cy = Math.floor(ny);
-    if (insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius - 1)) {
-      return null;
-    }
+  const rim = playableBoundaryDistance(bot.x, bot.y, game.arenaShape);
+  const hugging = rim < 2.6;
+  if (!hugging && isInsidePlayable(nx, ny, game.arenaShape) && playableBoundaryDistance(nx, ny, game.arenaShape) > 1.6) {
+    return null;
   }
-  const inward = Math.atan2(game.arenaCy - bot.y, game.arenaCx - bot.x);
+  const normal = outwardNormal(bot.x, bot.y, game.arenaShape);
+  const inward = Math.atan2(-normal.y, -normal.x);
   if (!hugging) return inward;
   // Slide a little along the rim, then peel inward so bots never pin themselves.
-  const tangent = Math.atan2(bot.y - game.arenaCy, bot.x - game.arenaCx) + Math.PI / 2;
+  const tangent = Math.atan2(-normal.x, normal.y);
   const ix = Math.cos(inward);
   const iy = Math.sin(inward);
   const tx = Math.cos(tangent);
@@ -191,13 +190,11 @@ function wallAvoid(game: GameState, bot: SimPlayer): number | null {
 }
 
 function clampArena(game: GameState, x: number, y: number): { x: number; y: number } {
-  const dx = x - game.arenaCx;
-  const dy = y - game.arenaCy;
-  const d = Math.hypot(dx, dy);
-  const max = playableRadius(game.arenaRadius) - 1.6;
-  if (d <= max) return { x, y };
+  const clamped = clampToPlayableShape(x, y, game.arenaShape);
+  if (playableBoundaryDistance(clamped.x, clamped.y, game.arenaShape) >= 1.6) return clamped;
+  const normal = outwardNormal(clamped.x, clamped.y, game.arenaShape);
   return {
-    x: game.arenaCx + (dx / d) * max,
-    y: game.arenaCy + (dy / d) * max,
+    x: clamped.x - normal.x * 1.6,
+    y: clamped.y - normal.y * 1.6,
   };
 }

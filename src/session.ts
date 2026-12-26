@@ -1,5 +1,6 @@
 import { createGame, setPlayerAngle, snapshotGame, tickGame, TICK_DT } from "../shared/engine";
 import { hudSignature, type RenderBuffer } from "./interpolate";
+import { circleArenaShape } from "../shared/arena";
 import { decodeRle } from "../shared/grid";
 import { httpUrlFromBase, wsUrlFromBase, type ClientMessage, type LobbyPlayer, type ServerMessage } from "../shared/protocol";
 import {
@@ -38,6 +39,7 @@ export class LocalSession {
   render: RenderBuffer = { prev: null, curr: null, arrivedAt: 0 };
   private listeners = new Set<Listener>();
   private game: ReturnType<typeof createGame> | null = null;
+  private lastArenaShape: ReturnType<typeof createGame>["arenaShape"] | null = null;
   private timer: number | null = null;
   private angle: number | null = null;
   private lastHudKey = "";
@@ -86,7 +88,8 @@ export class LocalSession {
         isBot: true,
       });
     }
-    this.game = createGame(this.view.settings, roster);
+    this.game = createGame(this.view.settings, roster, { previousShape: this.lastArenaShape });
+    this.lastArenaShape = this.game.arenaShape;
     this.view.phase = "playing";
     this.pushSnapshot(snapshotGame(this.game));
     this.loop();
@@ -277,6 +280,7 @@ export class NetSession {
         arenaCx: msg.arenaCx,
         arenaCy: msg.arenaCy,
         arenaRadius: msg.arenaRadius,
+        arenaShape: msg.arenaShape ?? circleArenaShape(msg.arenaCx, msg.arenaCy, msg.arenaRadius),
         territoryVersion: msg.territoryVersion,
         territory: this.territory,
         trailOwner: this.trails,

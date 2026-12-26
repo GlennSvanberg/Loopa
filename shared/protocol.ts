@@ -1,3 +1,4 @@
+import type { ArenaShape } from "./arena";
 import type {
   ClientRole,
   GamePhase,
@@ -49,6 +50,7 @@ export type ServerMessage =
       arenaCx: number;
       arenaCy: number;
       arenaRadius: number;
+      arenaShape: ArenaShape;
       territoryVersion: number;
       territoryRle?: number[];
       trailRle?: number[];

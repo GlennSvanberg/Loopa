@@ -11,6 +11,7 @@ import {
   snapshotGame,
   turnRateForSpeed,
 } from "../shared/engine";
+import { circleArenaShape } from "../shared/arena";
 import { countOwned, encodeRle, idx, isFourConnected, paintDisk } from "../shared/grid";
 import type { GameState } from "../shared/engine";
 import type { LobbySettings } from "../shared/types";
@@ -31,7 +32,7 @@ function makeGame(overrides: Partial<LobbySettings> = {}, size = 96) {
       { id: 1, name: "Ada", color: "#ff4d6d", isBot: false },
       { id: 2, name: "Bo", color: "#3a86ff", isBot: false },
     ],
-    { gridSize: size, seed: 1 },
+    { gridSize: size, seed: 1, arenaShape: circleArenaShape(size / 2, size / 2, size / 2 - 1.6) },
   );
 }
 
@@ -108,7 +109,7 @@ describe("smooth steering", () => {
     const game = createGame(
       { ...baseSettings, arenaSize: "normal" },
       [{ id: 1, name: "Ada", color: "#ff4d6d", isBot: false }],
-      { seed: 4 },
+      { seed: 4, arenaShape: circleArenaShape(96, 96, 94.4) },
     );
     expect(game.size).toBe(192);
     expect(game.homeRadius).toBeGreaterThanOrEqual(10);
@@ -367,6 +368,8 @@ describe("edge boost", () => {
     const maxDist = playableRadius(game.arenaRadius);
     forcePlayer(game, 1, game.arenaCx + maxDist - 0.05, game.arenaCy);
     game.players[0].hasInput = true;
+    game.players[0].angle = Math.PI / 2;
+    game.players[0].targetAngle = Math.PI / 2;
     rideRim(game, 70);
 
     const boosted = snapshotGame(game).players.find((p) => p.id === 1)!;

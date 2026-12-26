@@ -1,3 +1,4 @@
+import { circleArenaShape, sampleArenaOutline, type ArenaShape } from "../shared/arena";
 import { extractOwnerContours, type Point } from "../shared/contours";
 import type { GameSnapshot, PublicPlayer } from "../shared/types";
 
@@ -128,17 +129,38 @@ function pathFor(snap: GameSnapshot, owner: number): Path2D {
   return path;
 }
 
-function gridPath(size: number): Path2D {
-  if (cachedGridPath && cachedGridSize === size) return cachedGridPath;
-  const path = new Path2D();
-  for (let i = 0; i <= size; i += 2) {
-    path.moveTo(i, 0);
-    path.lineTo(i, size);
-    path.moveTo(0, i);
-    path.lineTo(size, i);
+function gridPath(
+  size: number,
+  minX = 0,
+  minY = 0,
+  maxX = size,
+  maxY = size,
+): Path2D {
+  if (
+    cachedGridPath &&
+    cachedGridSize === size &&
+    minX === 0 &&
+    minY === 0 &&
+    maxX === size &&
+    maxY === size
+  ) {
+    return cachedGridPath;
   }
-  cachedGridPath = path;
-  cachedGridSize = size;
+  const path = new Path2D();
+  const startX = Math.floor(minX / 2) * 2;
+  const startY = Math.floor(minY / 2) * 2;
+  for (let x = startX; x <= maxX; x += 2) {
+    path.moveTo(x, minY);
+    path.lineTo(x, maxY);
+  }
+  for (let y = startY; y <= maxY; y += 2) {
+    path.moveTo(minX, y);
+    path.lineTo(maxX, y);
+  }
+  if (minX === 0 && minY === 0 && maxX === size && maxY === size) {
+    cachedGridPath = path;
+    cachedGridSize = size;
+  }
   return path;
 }
 
@@ -167,6 +189,20 @@ function drawSmoothTrail(
       ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
     }
   }
+}
+
+function arenaShapeOf(snap: GameSnapshot): ArenaShape {
+  return snap.arenaShape ?? circleArenaShape(snap.arenaCx, snap.arenaCy, snap.arenaRadius);
+}
+
+function outlinePath(shape: ArenaShape, radiusOffset = 0, samples = 160): Path2D {
+  const path = new Path2D();
+  const pts = sampleArenaOutline(shape, samples, radiusOffset);
+  if (pts.length === 0) return path;
+  path.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) path.lineTo(pts[i].x, pts[i].y);
+  path.closePath();
+  return path;
 }
 
 function addLoops(ctx: CanvasRenderingContext2D | Path2D, loops: Point[][]) {
@@ -250,24 +286,30 @@ export function drawGame(
     dpr * (height / 2 - camera.y * scale + shakeY),
   );
 
+  const shape = arenaShapeOf(snap);
+
   ctx.save();
-  ctx.beginPath();
-  ctx.arc(snap.arenaCx + 0.15, snap.arenaCy + 0.55, snap.arenaRadius + 0.2, 0, Math.PI * 2);
+  ctx.translate(0.15, 0.55);
   ctx.fillStyle = "rgba(40, 28, 12, 0.16)";
-  ctx.fill();
+  ctx.fill(outlinePath(shape, 0.2));
   ctx.restore();
 
   ctx.save();
-  ctx.beginPath();
-  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius, 0, Math.PI * 2);
-  ctx.clip();
+  const floor = outlinePath(shape);
+  ctx.clip(floor);
 
   ctx.fillStyle = "#f8fafc";
-  ctx.fillRect(0, 0, snap.gridSize, snap.gridSize);
+  ctx.fill(floor);
+  const floorPad = Math.max(2, shape.boundRadius + 2);
+  const floorMinX = Math.min(0, shape.cx - floorPad);
+  const floorMinY = Math.min(0, shape.cy - floorPad);
+  const floorMaxX = Math.max(snap.gridSize, shape.cx + floorPad);
+  const floorMaxY = Math.max(snap.gridSize, shape.cy + floorPad);
+  ctx.fillRect(floorMinX, floorMinY, floorMaxX - floorMinX, floorMaxY - floorMinY);
 
   ctx.strokeStyle = "rgba(90, 74, 48, 0.07)";
   ctx.lineWidth = 0.035;
-  ctx.stroke(gridPath(snap.gridSize));
+  ctx.stroke(gridPath(snap.gridSize, floorMinX, floorMinY, floorMaxX, floorMaxY));
 
   const owners = [...new Set(snap.players.map((p) => p.id))];
   for (const owner of owners) {
@@ -335,31 +377,25 @@ export function drawGame(
   ctx.restore();
 
   ctx.save();
-  ctx.beginPath();
-  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius + 1.35, 0, Math.PI * 2);
-  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius, 0, Math.PI * 2, true);
+  const ring = new Path2D();
+  ring.addPath(outlinePath(shape, 1.35));
+  ring.addPath(outlinePath(shape, 0));
   ctx.fillStyle = "rgba(176, 48, 42, 0.38)";
-  ctx.fill("evenodd");
+  ctx.fill(ring, "evenodd");
   ctx.restore();
 
-  ctx.beginPath();
-  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius + 0.72, 0, Math.PI * 2);
   ctx.setLineDash([1.15, 0.7]);
   ctx.strokeStyle = "rgba(140, 28, 24, 0.82)";
   ctx.lineWidth = 0.85;
-  ctx.stroke();
+  ctx.stroke(outlinePath(shape, 0.72));
   ctx.setLineDash([]);
 
-  ctx.beginPath();
-  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius, 0, Math.PI * 2);
   ctx.strokeStyle = "#2a241c";
   ctx.lineWidth = 0.5;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius + 1.4, 0, Math.PI * 2);
+  ctx.stroke(outlinePath(shape, 0));
   ctx.strokeStyle = "rgba(90, 24, 20, 0.45)";
   ctx.lineWidth = 0.28;
-  ctx.stroke();
+  ctx.stroke(outlinePath(shape, 1.4));
 
   for (const p of snap.players) {
     if (!p.alive) continue;
@@ -730,7 +766,9 @@ export function drawMinimap(
   const radius = css / 2 - pad;
   const cx = css / 2;
   const cy = css / 2;
-  const scale = (radius * 2) / (snap.arenaRadius * 2.08);
+  const shape = arenaShapeOf(snap);
+  const bound = shape.boundRadius || snap.arenaRadius;
+  const scale = (radius * 2) / (bound * 2.08);
 
   ctx.save();
   ctx.beginPath();
@@ -739,6 +777,20 @@ export function drawMinimap(
 
   ctx.fillStyle = "#dbe4f0";
   ctx.fillRect(0, 0, css, css);
+
+  ctx.save();
+  ctx.beginPath();
+  const outline = sampleArenaOutline(shape, 96);
+  if (outline.length > 0) {
+    ctx.moveTo(cx + (outline[0].x - snap.arenaCx) * scale, cy + (outline[0].y - snap.arenaCy) * scale);
+    for (let i = 1; i < outline.length; i++) {
+      ctx.lineTo(cx + (outline[i].x - snap.arenaCx) * scale, cy + (outline[i].y - snap.arenaCy) * scale);
+    }
+    ctx.closePath();
+  }
+  ctx.clip();
+  ctx.fillStyle = "#f8fafc";
+  ctx.fill();
 
   const layer = minimapTerritoryLayer(snap);
   ctx.imageSmoothingEnabled = false;
@@ -749,9 +801,16 @@ export function drawMinimap(
     snap.gridSize * scale,
     snap.gridSize * scale,
   );
+  ctx.restore();
 
   ctx.beginPath();
-  ctx.arc(cx, cy, snap.arenaRadius * scale, 0, Math.PI * 2);
+  if (outline.length > 0) {
+    ctx.moveTo(cx + (outline[0].x - snap.arenaCx) * scale, cy + (outline[0].y - snap.arenaCy) * scale);
+    for (let i = 1; i < outline.length; i++) {
+      ctx.lineTo(cx + (outline[i].x - snap.arenaCx) * scale, cy + (outline[i].y - snap.arenaCy) * scale);
+    }
+    ctx.closePath();
+  }
   ctx.strokeStyle = "rgba(42, 36, 28, 0.7)";
   ctx.lineWidth = 1.15;
   ctx.stroke();

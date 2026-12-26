@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createGame, forcePlayer, setPlayerAngle, tickGame } from "../shared/engine";
 import { countOwned, paintDisk } from "../shared/grid";
+import { circleArenaShape } from "../shared/arena";
 import type { GameState } from "../shared/engine";
 import type { LobbySettings } from "../shared/types";
 
@@ -20,7 +21,7 @@ function makeGame(size = 96): GameState {
       { id: 1, name: "Ada", color: "#ff4d6d", isBot: false },
       { id: 2, name: "Bo", color: "#3a86ff", isBot: false },
     ],
-    { gridSize: size, seed: 11 },
+    { gridSize: size, seed: 11, arenaShape: circleArenaShape(size / 2, size / 2, size / 2 - 1.6) },
   );
 }
 
@@ -91,6 +92,10 @@ describe("paper.io death rules", () => {
     game.players[1].outside = true;
     game.players[0].trail = [];
     game.players[1].trail = [];
+    game.players[0].angle = 0;
+    game.players[0].targetAngle = 0;
+    game.players[1].angle = Math.PI;
+    game.players[1].targetAngle = Math.PI;
     for (let i = 0; i < 90; i++) {
       setPlayerAngle(game, 1, 0);
       setPlayerAngle(game, 2, Math.PI);

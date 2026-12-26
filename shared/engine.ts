@@ -1,0 +1,486 @@
+import {
+  captureLoop,
+  clearOwner,
+  countArenaCells,
+  countOwned,
+  idx,
+  insideArena,
+  paintDisk,
+  rasterLine,
+} from "./grid";
+import { chooseBotAngle } from "./bots";
+import type {
+  GamePhase,
+  GameSnapshot,
+  KillEvent,
+  LobbySettings,
+  PlayerInfo,
+  PublicPlayer,
+} from "./types";
+
+export const TICK_HZ = 30;
+export const TICK_DT = 1 / TICK_HZ;
+export const RESPAWN_MS = 2500;
+
+const ARENA_GRID: Record<LobbySettings["arenaSize"], number> = {
+  small: 96,
+  normal: 128,
+  large: 160,
+};
+
+const SPEED_CELLS: Record<LobbySettings["speed"], number> = {
+  calm: 11,
+  normal: 16,
+  fast: 22,
+};
+
+export interface SimPlayer {
+  id: number;
+  name: string;
+  color: string;
+  isBot: boolean;
+  x: number;
+  y: number;
+  angle: number;
+  alive: boolean;
+  outside: boolean;
+  hasInput: boolean;
+  trail: number[];
+  kills: number;
+  respawnAtTick: number | null;
+  spawnX: number;
+  spawnY: number;
+  botMemory: BotMemory;
+}
+
+export interface BotMemory {
+  mode: "expand" | "return" | "hunt" | "flee";
+  waypointX: number;
+  waypointY: number;
+  loopStep: number;
+  wanderAngle: number;
+  thinkAt: number;
+}
+
+export interface GameState {
+  size: number;
+  arenaCx: number;
+  arenaCy: number;
+  arenaRadius: number;
+  arenaCells: number;
+  territory: Uint8Array;
+  trailOwner: Uint8Array;
+  players: SimPlayer[];
+  settings: LobbySettings;
+  phase: GamePhase;
+  tick: number;
+  timeLeftMs: number;
+  territoryVersion: number;
+  killFeed: KillEvent[];
+  winnerIds: number[];
+  rng: () => number;
+  speed: number;
+  homeRadius: number;
+}
+
+export interface CreateGameOptions {
+  gridSize?: number;
+  seed?: number;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a += 0x6d2b79f5;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function createGame(
+  settings: LobbySettings,
+  roster: PlayerInfo[],
+  options: CreateGameOptions = {},
+): GameState {
+  const size = options.gridSize ?? ARENA_GRID[settings.arenaSize];
+  const arenaCx = size / 2;
+  const arenaCy = size / 2;
+  const arenaRadius = size / 2 - 1.6;
+  const rng = mulberry32(options.seed ?? (Date.now() % 1_000_000_007));
+  const game: GameState = {
+    size,
+    arenaCx,
+    arenaCy,
+    arenaRadius,
+    arenaCells: countArenaCells(size, arenaCx, arenaCy, arenaRadius),
+    territory: new Uint8Array(size * size),
+    trailOwner: new Uint8Array(size * size),
+    players: [],
+    settings: { ...settings },
+    phase: "playing",
+    tick: 0,
+    timeLeftMs: settings.mode === "timed" ? settings.durationSec * 1000 : 0,
+    territoryVersion: 1,
+    killFeed: [],
+    winnerIds: [],
+    rng,
+    speed: SPEED_CELLS[settings.speed],
+    homeRadius: Math.max(3.4, size * 0.045),
+  };
+
+  const placed: Array<{ x: number; y: number }> = [];
+  for (const info of roster) {
+    const spawn = pickSpawn(game, placed);
+    placed.push(spawn);
+    const player: SimPlayer = {
+      id: info.id,
+      name: info.name,
+      color: info.color,
+      isBot: info.isBot,
+      x: spawn.x,
+      y: spawn.y,
+      angle: Math.atan2(arenaCy - spawn.y, arenaCx - spawn.x),
+      alive: true,
+      outside: false,
+      hasInput: info.isBot,
+      trail: [],
+      kills: 0,
+      respawnAtTick: null,
+      spawnX: spawn.x,
+      spawnY: spawn.y,
+      botMemory: {
+        mode: "expand",
+        waypointX: spawn.x,
+        waypointY: spawn.y,
+        loopStep: 0,
+        wanderAngle: rng() * Math.PI * 2,
+        thinkAt: 0,
+      },
+    };
+    game.players.push(player);
+    paintDisk(
+      game.territory,
+      game.size,
+      player.id,
+      spawn.x,
+      spawn.y,
+      game.homeRadius,
+      game.arenaCx,
+      game.arenaCy,
+      game.arenaRadius,
+    );
+  }
+  return game;
+}
+
+function pickSpawn(game: GameState, placed: Array<{ x: number; y: number }>): { x: number; y: number } {
+  const minDist = game.homeRadius * 3.4;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const ang = game.rng() * Math.PI * 2;
+    const rad = game.rng() * (game.arenaRadius - game.homeRadius - 3);
+    const x = game.arenaCx + Math.cos(ang) * rad;
+    const y = game.arenaCy + Math.sin(ang) * rad;
+    if (placed.every((p) => (p.x - x) ** 2 + (p.y - y) ** 2 >= minDist ** 2)) {
+      return { x, y };
+    }
+  }
+  const i = placed.length;
+  const ang = (i / Math.max(1, placed.length + 1)) * Math.PI * 2;
+  const rad = game.arenaRadius * 0.45;
+  return {
+    x: game.arenaCx + Math.cos(ang) * rad,
+    y: game.arenaCy + Math.sin(ang) * rad,
+  };
+}
+
+export function setPlayerAngle(game: GameState, playerId: number, angle: number): void {
+  const p = game.players.find((pl) => pl.id === playerId);
+  if (!p || !p.alive) return;
+  if (!Number.isFinite(angle)) return;
+  p.angle = angle;
+  p.hasInput = true;
+}
+
+export function forcePlayer(game: GameState, playerId: number, x: number, y: number): void {
+  const p = game.players.find((pl) => pl.id === playerId);
+  if (!p) return;
+  clearTrail(game, p);
+  p.x = x;
+  p.y = y;
+  p.outside = !ownsCell(game, p, x, y);
+}
+
+export function tickGame(game: GameState): void {
+  if (game.phase !== "playing") return;
+  game.tick += 1;
+
+  if (game.settings.mode === "timed") {
+    game.timeLeftMs = Math.max(0, game.timeLeftMs - TICK_DT * 1000);
+  }
+
+  for (const p of game.players) {
+    if (!p.alive && p.respawnAtTick !== null && game.tick >= p.respawnAtTick) {
+      respawn(game, p);
+    }
+  }
+
+  for (const p of game.players) {
+    if (!p.alive) continue;
+    if (p.isBot) {
+      p.angle = chooseBotAngle(game, p, game.settings.botDifficulty);
+    } else if (!p.hasInput) {
+      continue;
+    }
+    movePlayer(game, p);
+  }
+
+  resolveRound(game);
+}
+
+function movePlayer(game: GameState, p: SimPlayer): void {
+  const dist = game.speed * TICK_DT;
+  const nx = p.x + Math.cos(p.angle) * dist;
+  const ny = p.y + Math.sin(p.angle) * dist;
+
+  const dx = nx - game.arenaCx;
+  const dy = ny - game.arenaCy;
+  if (dx * dx + dy * dy > (game.arenaRadius - 0.35) ** 2) {
+    killPlayer(game, p, null, "wall");
+    return;
+  }
+
+  const x0 = Math.floor(p.x);
+  const y0 = Math.floor(p.y);
+  const x1 = Math.floor(nx);
+  const y1 = Math.floor(ny);
+  const cells = rasterLine(x0, y0, x1, y1);
+
+  p.x = nx;
+  p.y = ny;
+
+  for (const [cx, cy] of cells) {
+    if (!insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius)) {
+      killPlayer(game, p, null, "wall");
+      return;
+    }
+    const cell = idx(game.size, cx, cy);
+    const trailOwner = game.trailOwner[cell];
+    if (trailOwner !== 0) {
+      if (trailOwner === p.id) {
+        if (!isRecentOwnTrail(p, cell)) {
+          killPlayer(game, p, p.id, "self");
+          return;
+        }
+      } else {
+        const victim = game.players.find((o) => o.id === trailOwner);
+        if (victim && victim.alive) {
+          killPlayer(game, victim, p.id, "trail");
+        }
+      }
+    }
+
+    const onOwn = game.territory[cell] === p.id;
+    if (!onOwn) {
+      p.outside = true;
+      if (game.trailOwner[cell] !== p.id) {
+        game.trailOwner[cell] = p.id;
+        p.trail.push(cell);
+        game.territoryVersion++;
+      }
+    } else if (p.outside && p.trail.length > 0) {
+      closeLoop(game, p);
+    } else {
+      p.outside = false;
+    }
+  }
+}
+
+function isRecentOwnTrail(p: SimPlayer, cell: number): boolean {
+  const n = p.trail.length;
+  for (let i = Math.max(0, n - 5); i < n; i++) {
+    if (p.trail[i] === cell) return true;
+  }
+  return false;
+}
+
+function ownsCell(game: GameState, p: SimPlayer, x: number, y: number): boolean {
+  const cx = Math.floor(x);
+  const cy = Math.floor(y);
+  if (cx < 0 || cy < 0 || cx >= game.size || cy >= game.size) return false;
+  return game.territory[idx(game.size, cx, cy)] === p.id;
+}
+
+function closeLoop(game: GameState, p: SimPlayer): void {
+  captureLoop(
+    game.territory,
+    game.trailOwner,
+    game.size,
+    p.id,
+    p.trail,
+    game.arenaCx,
+    game.arenaCy,
+    game.arenaRadius,
+  );
+  p.trail = [];
+  p.outside = false;
+  game.territoryVersion++;
+
+  for (const other of game.players) {
+    if (other.id === p.id || !other.alive) continue;
+    other.trail = other.trail.filter((cell) => {
+      if (game.territory[cell] === p.id) {
+        if (game.trailOwner[cell] === other.id) game.trailOwner[cell] = 0;
+        return false;
+      }
+      return true;
+    });
+  }
+}
+
+function clearTrail(game: GameState, p: SimPlayer): void {
+  for (const cell of p.trail) {
+    if (game.trailOwner[cell] === p.id) game.trailOwner[cell] = 0;
+  }
+  p.trail = [];
+  p.outside = false;
+}
+
+function killPlayer(
+  game: GameState,
+  victim: SimPlayer,
+  killerId: number | null,
+  reason: KillEvent["reason"],
+): void {
+  if (!victim.alive) return;
+  victim.alive = false;
+  clearTrail(game, victim);
+  clearOwner(game.territory, victim.id);
+  game.territoryVersion++;
+
+  const killer = killerId !== null ? game.players.find((p) => p.id === killerId) : undefined;
+  if (killer && killer.id !== victim.id) killer.kills += 1;
+
+  game.killFeed.unshift({
+    tick: game.tick,
+    killerId: killer && killer.id !== victim.id ? killer.id : null,
+    killerName: killer && killer.id !== victim.id ? killer.name : victim.name,
+    victimId: victim.id,
+    victimName: victim.name,
+    reason,
+  });
+  if (game.killFeed.length > 8) game.killFeed.length = 8;
+
+  if (game.settings.mode === "timed") {
+    victim.respawnAtTick = game.tick + Math.round(RESPAWN_MS / (TICK_DT * 1000));
+  } else {
+    victim.respawnAtTick = null;
+  }
+}
+
+function respawn(game: GameState, p: SimPlayer): void {
+  const others = game.players.filter((o) => o.alive).map((o) => ({ x: o.x, y: o.y }));
+  const spawn = pickSpawn(game, others);
+  p.x = spawn.x;
+  p.y = spawn.y;
+  p.spawnX = spawn.x;
+  p.spawnY = spawn.y;
+  p.alive = true;
+  p.outside = false;
+  p.trail = [];
+  p.respawnAtTick = null;
+  p.angle = Math.atan2(game.arenaCy - spawn.y, game.arenaCx - spawn.x);
+  p.hasInput = p.isBot;
+  p.botMemory.mode = "expand";
+  p.botMemory.loopStep = 0;
+  paintDisk(
+    game.territory,
+    game.size,
+    p.id,
+    spawn.x,
+    spawn.y,
+    game.homeRadius,
+    game.arenaCx,
+    game.arenaCy,
+    game.arenaRadius,
+  );
+  game.territoryVersion++;
+}
+
+function resolveRound(game: GameState): void {
+  if (game.settings.mode === "timed") {
+    if (game.timeLeftMs <= 0) {
+      game.phase = "ended";
+      game.winnerIds = leadersByTerritory(game);
+    }
+    return;
+  }
+
+  const standing = game.players.filter((p) => p.alive || p.respawnAtTick !== null);
+  const alive = game.players.filter((p) => p.alive);
+  if (game.players.length >= 2 && alive.length <= 1 && standing.length <= 1) {
+    game.phase = "ended";
+    game.winnerIds = alive.length === 1 ? [alive[0].id] : leadersByTerritory(game);
+  }
+}
+
+function leadersByTerritory(game: GameState): number[] {
+  let best = -1;
+  const ids: number[] = [];
+  for (const p of game.players) {
+    const cells = countOwned(game.territory, p.id);
+    if (cells > best) {
+      best = cells;
+      ids.length = 0;
+      ids.push(p.id);
+    } else if (cells === best) {
+      ids.push(p.id);
+    }
+  }
+  return ids;
+}
+
+export function snapshotGame(game: GameState): GameSnapshot {
+  const players: PublicPlayer[] = game.players.map((p) => {
+    const cells = countOwned(game.territory, p.id);
+    return {
+      id: p.id,
+      name: p.name,
+      color: p.color,
+      x: p.x,
+      y: p.y,
+      angle: p.angle,
+      alive: p.alive,
+      isBot: p.isBot,
+      cells,
+      pct: game.arenaCells === 0 ? 0 : (cells / game.arenaCells) * 100,
+      kills: p.kills,
+      outside: p.outside,
+      respawnInMs:
+        p.respawnAtTick === null ? 0 : Math.max(0, (p.respawnAtTick - game.tick) * TICK_DT * 1000),
+    };
+  });
+  players.sort((a, b) => b.pct - a.pct);
+
+  return {
+    tick: game.tick,
+    phase: game.phase,
+    timeLeftMs: game.timeLeftMs,
+    gridSize: game.size,
+    arenaCx: game.arenaCx,
+    arenaCy: game.arenaCy,
+    arenaRadius: game.arenaRadius,
+    territoryVersion: game.territoryVersion,
+    territory: game.territory,
+    trailOwner: game.trailOwner,
+    players,
+    killFeed: game.killFeed,
+    winnerIds: game.winnerIds,
+    settings: game.settings,
+  };
+}
+
+export function livingCount(game: GameState): number {
+  return game.players.filter((p) => p.alive).length;
+}

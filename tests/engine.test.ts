@@ -200,6 +200,8 @@ describe("collisions", () => {
     const game = makeGame();
     placeWithHome(game, 1, 32, 32);
     placeWithHome(game, 2, 32, 64);
+    const killerCellsBefore = countOwned(game.territory, 1);
+    const victimCellsBefore = countOwned(game.territory, 2);
     driveTo(game, 2, 58, 64);
     expect(game.players[1].trail.length).toBeGreaterThan(2);
 
@@ -231,6 +233,9 @@ describe("collisions", () => {
 
     expect(game.players[1].alive).toBe(false);
     expect(countOwned(game.territory, 2)).toBe(0);
+    expect(countOwned(game.territory, 1)).toBeGreaterThanOrEqual(
+      killerCellsBefore + victimCellsBefore,
+    );
     expect(game.killFeed.some((k) => k.victimId === 2 && k.reason === "cut")).toBe(true);
   });
 

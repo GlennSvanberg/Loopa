@@ -488,11 +488,32 @@ function killPlayer(
 ): void {
   if (!victim.alive) return;
   victim.alive = false;
-  clearTrail(game, victim);
-  clearOwner(game.territory, victim.id);
-  game.territoryVersion++;
 
   const killer = killerId !== null ? game.players.find((p) => p.id === killerId) : undefined;
+  const inheritOnCut =
+    reason === "cut" && killer !== undefined && killer.alive && killer.id !== victim.id;
+
+  if (inheritOnCut) {
+    const killerSlot = killer.id;
+    const victimSlot = victim.id;
+    for (let i = 0; i < game.territory.length; i++) {
+      if (game.territory[i] === victimSlot) {
+        game.territory[i] = killerSlot;
+      }
+      if (game.trailOwner[i] === victimSlot) {
+        game.territory[i] = killerSlot;
+        game.trailOwner[i] = 0;
+      }
+    }
+    victim.trail = [];
+    victim.trailPath = [];
+    victim.outside = false;
+    game.territoryVersion++;
+  } else {
+    clearTrail(game, victim);
+    clearOwner(game.territory, victim.id);
+    game.territoryVersion++;
+  }
   if (killer && killer.id !== victim.id) killer.kills += 1;
   victim.deathReason = reason;
   victim.killedByName = killer && killer.id !== victim.id ? killer.name : null;

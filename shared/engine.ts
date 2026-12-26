@@ -21,7 +21,6 @@ import {
   isInsidePlayable,
   outwardNormal,
   playableBoundaryDistance,
-  randomPointInside,
   WALL_MARGIN,
   type ArenaShape,
 } from "./arena";
@@ -50,6 +49,8 @@ export const EDGE_BOOST_RIM_MARGIN = 0.6;
 export const EDGE_BOOST_RAMP_SEC = 2.0;
 export const EDGE_BOOST_DECAY_SEC = 0.75;
 export const EDGE_BOOST_MAX_BONUS = 0.75;
+/** Extra neutral playable cells required around a starting base. */
+export const SPAWN_SAFETY_CELLS = 1.75;
 
 export function playableRadius(arenaRadius: number): number {
   return Math.max(1, arenaRadius - WALL_MARGIN);
@@ -103,6 +104,7 @@ export interface SimPlayer {
   edgeBoost: number;
   kills: number;
   respawnAtTick: number | null;
+  eliminated: boolean;
   spawnX: number;
   spawnY: number;
   deathReason: DeathReason | null;
@@ -204,10 +206,8 @@ export function createGame(
     islandScratch: createIslandScratch(size * size),
   };
 
-  const placed: Array<{ x: number; y: number }> = [];
   for (const info of roster) {
-    const spawn = pickSpawn(game, placed);
-    placed.push(spawn);
+    const spawn = pickSpawn(game);
     const player: SimPlayer = {
       id: info.id,
       name: info.name,
@@ -225,6 +225,7 @@ export function createGame(
       edgeBoost: 0,
       kills: 0,
       respawnAtTick: null,
+      eliminated: false,
       spawnX: spawn.x,
       spawnY: spawn.y,
       deathReason: null,
@@ -252,18 +253,163 @@ export function createGame(
   return game;
 }
 
-function pickSpawn(game: GameState, placed: Array<{ x: number; y: number }>): { x: number; y: number } {
-  const minDist = game.homeRadius * 3.4;
-  const margin = game.homeRadius + 1.4;
-  for (let attempt = 0; attempt < 80; attempt++) {
-    const point = randomPointInside(game.arenaShape, game.rng, margin);
-    if (placed.every((p) => (p.x - point.x) ** 2 + (p.y - point.y) ** 2 >= minDist ** 2)) {
-      return point;
+function spawnClearRadius(game: GameState): number {
+  return game.homeRadius + SPAWN_SAFETY_CELLS;
+}
+
+function cellBlocksSpawn(game: GameState, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= game.size || y >= game.size) return true;
+  if (!insideArena(game.size, x, y, game.arenaShape)) return true;
+  if (!isInsidePlayable(x + 0.5, y + 0.5, game.arenaShape)) return true;
+  const cell = idx(game.size, x, y);
+  return game.territory[cell] !== 0 || game.trailOwner[cell] !== 0;
+}
+
+function footprintFitsNeutral(game: GameState, cx: number, cy: number, radius: number): boolean {
+  if (!isInsidePlayable(cx, cy, game.arenaShape)) return false;
+  const r2 = radius * radius;
+  const minX = Math.floor(cx - radius - 1);
+  const maxX = Math.ceil(cx + radius + 1);
+  const minY = Math.floor(cy - radius - 1);
+  const maxY = Math.ceil(cy + radius + 1);
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const dx = x + 0.5 - cx;
+      const dy = y + 0.5 - cy;
+      if (dx * dx + dy * dy > r2) continue;
+      if (cellBlocksSpawn(game, x, y)) return false;
     }
   }
-  const fallback = randomPointInside(game.arenaShape, game.rng, Math.max(2.2, game.homeRadius * 0.45));
-  if (isInsidePlayable(fallback.x, fallback.y, game.arenaShape)) return fallback;
-  return { x: game.arenaCx, y: game.arenaCy };
+  return true;
+}
+
+function collectSpawnThreats(game: GameState): Array<{ x: number; y: number }> {
+  const threats: Array<{ x: number; y: number }> = [];
+  for (const p of game.players) {
+    if (!p.alive) continue;
+    threats.push({ x: p.x, y: p.y });
+  }
+  for (let i = 0; i < game.trailOwner.length; i++) {
+    if (game.trailOwner[i] === 0) continue;
+    threats.push({ x: (i % game.size) + 0.5, y: Math.floor(i / game.size) + 0.5 });
+  }
+  return threats;
+}
+
+function spawnThreatDistance(
+  threats: Array<{ x: number; y: number }>,
+  x: number,
+  y: number,
+): number {
+  let best = Infinity;
+  for (const threat of threats) {
+    best = Math.min(best, Math.hypot(threat.x - x, threat.y - y));
+  }
+  return best;
+}
+
+function buildSpawnBlocked(game: GameState): Uint8Array {
+  const blocked = new Uint8Array(game.size * game.size);
+  for (let y = 0; y < game.size; y++) {
+    for (let x = 0; x < game.size; x++) {
+      if (cellBlocksSpawn(game, x, y)) blocked[idx(game.size, x, y)] = 1;
+    }
+  }
+  return blocked;
+}
+
+function edt1d(f: Float64Array, n: number, d: Float64Array, v: Int32Array, z: Float64Array): void {
+  let k = 0;
+  v[0] = 0;
+  z[0] = -1e20;
+  z[1] = 1e20;
+  for (let q = 1; q < n; q++) {
+    let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+    while (s <= z[k]) {
+      k -= 1;
+      s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+    }
+    k += 1;
+    v[k] = q;
+    z[k] = s;
+    z[k + 1] = 1e20;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) {
+    while (z[k + 1] < q) k += 1;
+    const dx = q - v[k];
+    d[q] = dx * dx + f[v[k]];
+  }
+}
+
+function distanceToBlocked(blocked: Uint8Array, size: number): Float64Array {
+  const n = size * size;
+  const grid = new Float64Array(n);
+  for (let i = 0; i < n; i++) grid[i] = blocked[i] ? 0 : 1e20;
+  const f = new Float64Array(size);
+  const d = new Float64Array(size);
+  const v = new Int32Array(size);
+  const z = new Float64Array(size + 1);
+  for (let x = 0; x < size; x++) {
+    for (let y = 0; y < size; y++) f[y] = grid[y * size + x];
+    edt1d(f, size, d, v, z);
+    for (let y = 0; y < size; y++) grid[y * size + x] = d[y];
+  }
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) f[x] = grid[y * size + x];
+    edt1d(f, size, d, v, z);
+    for (let x = 0; x < size; x++) grid[y * size + x] = d[x];
+  }
+  const dist = new Float64Array(n);
+  for (let i = 0; i < n; i++) dist[i] = Math.sqrt(grid[i]);
+  return dist;
+}
+
+/** Neutral-only spawn: full home disk + safety margin, never overlapping claimed land or trails. */
+export function findNeutralSpawn(game: GameState): { x: number; y: number } | null {
+  const radius = spawnClearRadius(game);
+  const blocked = buildSpawnBlocked(game);
+  const clearance = distanceToBlocked(blocked, game.size);
+  const threats = collectSpawnThreats(game);
+  let best: { x: number; y: number } | null = null;
+  let bestThreat = -1;
+  let bestClear = -1;
+  for (let y = 0; y < game.size; y++) {
+    for (let x = 0; x < game.size; x++) {
+      const cell = idx(game.size, x, y);
+      if (blocked[cell] !== 0) continue;
+      if (clearance[cell] <= radius) continue;
+      const cx = x + 0.5;
+      const cy = y + 0.5;
+      if (!isInsidePlayable(cx, cy, game.arenaShape)) continue;
+      const threat = spawnThreatDistance(threats, cx, cy);
+      const betterThreat = threat > bestThreat + 1e-6;
+      const tiedThreat = Math.abs(threat - bestThreat) <= 1e-6;
+      if (!betterThreat && !tiedThreat && best !== null) continue;
+      const clear = playableBoundaryDistance(cx, cy, game.arenaShape);
+      if (
+        best === null ||
+        betterThreat ||
+        (tiedThreat && clear > bestClear + 1e-6) ||
+        (tiedThreat && Math.abs(clear - bestClear) <= 1e-6 && game.rng() < 0.5)
+      ) {
+        best = { x: cx, y: cy };
+        bestThreat = threat;
+        bestClear = clear;
+      }
+    }
+  }
+  if (best && !footprintFitsNeutral(game, best.x, best.y, radius)) return null;
+  return best;
+}
+
+function pickSpawn(game: GameState): { x: number; y: number } {
+  const spawn = findNeutralSpawn(game);
+  if (spawn) return spawn;
+  const cx = game.arenaCx;
+  const cy = game.arenaCy;
+  if (footprintFitsNeutral(game, cx, cy, spawnClearRadius(game))) return { x: cx, y: cy };
+  return { x: cx, y: cy };
 }
 
 export function setPlayerAngle(game: GameState, playerId: number, angle: number): void {
@@ -860,19 +1006,31 @@ function killPlayer(
 
   if (game.settings.mode === "timed") {
     victim.respawnAtTick = game.tick + Math.round(RESPAWN_MS / (TICK_DT * 1000));
+    victim.eliminated = false;
   } else {
     victim.respawnAtTick = null;
+    victim.eliminated = true;
   }
 }
 
+function eliminatePlayer(p: SimPlayer): void {
+  p.alive = false;
+  p.eliminated = true;
+  p.respawnAtTick = null;
+}
+
 function respawn(game: GameState, p: SimPlayer): void {
-  const others = game.players.filter((o) => o.alive).map((o) => ({ x: o.x, y: o.y }));
-  const spawn = pickSpawn(game, others);
+  const spawn = findNeutralSpawn(game);
+  if (!spawn || !footprintFitsNeutral(game, spawn.x, spawn.y, spawnClearRadius(game))) {
+    eliminatePlayer(p);
+    return;
+  }
   p.x = spawn.x;
   p.y = spawn.y;
   p.spawnX = spawn.x;
   p.spawnY = spawn.y;
   p.alive = true;
+  p.eliminated = false;
   p.outside = false;
   p.trail = [];
   p.trailPath = [];
@@ -899,18 +1057,26 @@ function respawn(game: GameState, p: SimPlayer): void {
   wipePlayersWithoutLand(game, p.id);
 }
 
+function pendingRespawn(p: SimPlayer): boolean {
+  return !p.alive && !p.eliminated && p.respawnAtTick !== null;
+}
+
 function resolveRound(game: GameState): void {
+  const alive = game.players.filter((p) => p.alive);
+  const waiting = game.players.some(pendingRespawn);
+  const lastSurvivor =
+    game.players.length >= 2 && !waiting && alive.length <= 1;
+
   if (game.settings.mode === "timed") {
-    if (game.timeLeftMs <= 0) {
+    if (game.timeLeftMs <= 0 || lastSurvivor) {
       game.phase = "ended";
-      game.winnerIds = leadersByTerritory(game);
+      game.winnerIds =
+        lastSurvivor && alive.length === 1 ? [alive[0].id] : leadersByTerritory(game);
     }
     return;
   }
 
-  const standing = game.players.filter((p) => p.alive || p.respawnAtTick !== null);
-  const alive = game.players.filter((p) => p.alive);
-  if (game.players.length >= 2 && alive.length <= 1 && standing.length <= 1) {
+  if (lastSurvivor) {
     game.phase = "ended";
     game.winnerIds = alive.length === 1 ? [alive[0].id] : leadersByTerritory(game);
   }
@@ -950,6 +1116,7 @@ export function snapshotGame(game: GameState): GameSnapshot {
       outside: p.outside,
       respawnInMs:
         p.respawnAtTick === null ? 0 : Math.max(0, (p.respawnAtTick - game.tick) * TICK_DT * 1000),
+      eliminated: p.eliminated,
       edgeBoost: p.edgeBoost,
       trailPath: p.trailPath.map((pt) => ({ x: pt.x, y: pt.y })),
       deathReason: p.deathReason,

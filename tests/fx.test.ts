@@ -16,6 +16,7 @@ function player(partial: Partial<PublicPlayer> & Pick<PublicPlayer, "id" | "pct"
     kills: 0,
     outside: false,
     respawnInMs: 0,
+    eliminated: false,
     trailPath: [],
     deathReason: null,
     killedByName: null,

@@ -66,7 +66,10 @@ export function hudSignature(view: {
   const snap = view.snapshot;
   const timerSec = snap ? Math.ceil(snap.timeLeftMs / 1000) : -1;
   const board = (snap?.players ?? [])
-    .map((p) => `${p.id}:${p.pct.toFixed(1)}:${p.alive ? 1 : 0}:${p.kills}:${p.deathReason ?? ""}`)
+    .map(
+      (p) =>
+        `${p.id}:${p.pct.toFixed(1)}:${p.alive ? 1 : 0}:${p.eliminated ? 1 : 0}:${p.respawnInMs > 0 ? 1 : 0}:${p.kills}:${p.deathReason ?? ""}`,
+    )
     .join(",");
   const lobby = view.lobbyPlayers.map((p) => `${p.id}:${p.name}:${p.color}:${p.connected ? 1 : 0}`).join(",");
   return [

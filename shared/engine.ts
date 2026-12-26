@@ -46,6 +46,7 @@ export interface SimPlayer {
   outside: boolean;
   hasInput: boolean;
   trail: number[];
+  trailPath: Array<{ x: number; y: number }>;
   kills: number;
   respawnAtTick: number | null;
   spawnX: number;
@@ -146,6 +147,7 @@ export function createGame(
       outside: false,
       hasInput: info.isBot,
       trail: [],
+      trailPath: [],
       kills: 0,
       respawnAtTick: null,
       spawnX: spawn.x,
@@ -256,6 +258,8 @@ function movePlayer(game: GameState, p: SimPlayer): void {
   const x1 = Math.floor(nx);
   const y1 = Math.floor(ny);
   const cells = rasterLine(x0, y0, x1, y1);
+  const prevX = p.x;
+  const prevY = p.y;
 
   p.x = nx;
   p.y = ny;
@@ -295,6 +299,25 @@ function movePlayer(game: GameState, p: SimPlayer): void {
       p.outside = false;
     }
   }
+
+  if (p.alive && p.outside) {
+    if (p.trailPath.length === 0) p.trailPath.push({ x: prevX, y: prevY });
+    recordTrailPoint(p);
+  }
+}
+
+function recordTrailPoint(p: SimPlayer): void {
+  const last = p.trailPath[p.trailPath.length - 1];
+  if (!last) {
+    p.trailPath.push({ x: p.x, y: p.y });
+    return;
+  }
+  const dist = Math.hypot(p.x - last.x, p.y - last.y);
+  if (dist >= 0.1) p.trailPath.push({ x: p.x, y: p.y });
+  else {
+    last.x = p.x;
+    last.y = p.y;
+  }
 }
 
 function isRecentOwnTrail(p: SimPlayer, cell: number): boolean {
@@ -324,6 +347,7 @@ function closeLoop(game: GameState, p: SimPlayer): void {
     game.arenaRadius,
   );
   p.trail = [];
+  p.trailPath = [];
   p.outside = false;
   game.territoryVersion++;
 
@@ -336,6 +360,7 @@ function closeLoop(game: GameState, p: SimPlayer): void {
       }
       return true;
     });
+    if (other.trail.length === 0) other.trailPath = [];
   }
 }
 
@@ -344,6 +369,7 @@ function clearTrail(game: GameState, p: SimPlayer): void {
     if (game.trailOwner[cell] === p.id) game.trailOwner[cell] = 0;
   }
   p.trail = [];
+  p.trailPath = [];
   p.outside = false;
 }
 
@@ -389,6 +415,7 @@ function respawn(game: GameState, p: SimPlayer): void {
   p.alive = true;
   p.outside = false;
   p.trail = [];
+  p.trailPath = [];
   p.respawnAtTick = null;
   p.angle = Math.atan2(game.arenaCy - spawn.y, game.arenaCx - spawn.x);
   p.hasInput = p.isBot;
@@ -459,6 +486,7 @@ export function snapshotGame(game: GameState): GameSnapshot {
       outside: p.outside,
       respawnInMs:
         p.respawnAtTick === null ? 0 : Math.max(0, (p.respawnAtTick - game.tick) * TICK_DT * 1000),
+      trailPath: p.trailPath.map((pt) => ({ x: pt.x, y: pt.y })),
     };
   });
   players.sort((a, b) => b.pct - a.pct);

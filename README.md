@@ -50,8 +50,8 @@ Varje 4-teckens rumskod (utan O/0/I/1) ägs av ett Durable Object som kör aukto
 ## Kontroller
 
 - Dator: mus, WASD eller piltangenter
-- Mobil: dra var som helst för virtuell styrspak
-- TV-läge: värden öppnar TV-vy; telefoner i rummet får styrspaksläge
+- Mobil: dra var som helst för att styra, med en diskret tumring där fingret tar
+- TV-läge är valfritt: värden slår på **Delat TV-läge** och öppnar TV-vyn; först då får telefoner styrspaksläge, med **Visa kartan** för att se arenan
 
 ## Rundlägen
 

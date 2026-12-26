@@ -29,6 +29,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
   const wrapRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<SessionView | null>(null);
   const [mapOnPhone, setMapOnPhone] = useState(false);
+  const [thumb, setThumb] = useState<{ x: number; y: number } | null>(null);
   const sessionRef = useRef<LocalSession | NetSession | null>(null);
   const steerRef = useRef(createSteer());
   const camRef = useRef<Camera>({ x: 48, y: 48, zoom: 18 });
@@ -208,6 +209,9 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
             sfx.start();
             sessionRef.current?.start();
           }}
+          onTvMode={(enabled) => {
+            if (sessionRef.current instanceof NetSession) sessionRef.current.setTv(enabled);
+          }}
           onTv={() => {
             if (sessionRef.current instanceof NetSession) sessionRef.current.setTv(true);
             window.open(`/room/${code}/tv`, "_blank");
@@ -229,6 +233,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
                   (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
                   steerRef.current.pointer = { x: e.clientX, y: e.clientY };
                   steerRef.current.joy = { x: 0, y: 0 };
+                  setThumb({ x: e.clientX - r.left, y: e.clientY - r.top });
                 } else {
                   steerRef.current.pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
                 }
@@ -241,15 +246,34 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
                   const dy = e.clientY - steerRef.current.pointer.y;
                   const mag = Math.hypot(dx, dy) || 1;
                   steerRef.current.joy = { x: dx / Math.max(36, mag), y: dy / Math.max(36, mag) };
+                  setThumb({ x: e.clientX - r.left, y: e.clientY - r.top });
                 } else {
                   steerRef.current.pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
                 }
+              }}
+              onPointerUp={() => {
+                steerRef.current.pointer = null;
+                steerRef.current.joy = null;
+                setThumb(null);
+              }}
+              onPointerCancel={() => {
+                steerRef.current.pointer = null;
+                steerRef.current.joy = null;
+                setThumb(null);
               }}
             />
           </div>
 
           {!joystickMode && (
             <Hud view={view} tv={tv} joinUrl={joinUrl} code={code} />
+          )}
+
+          {!joystickMode && thumb && (
+            <div
+              data-testid="thumb-ring"
+              className="pointer-events-none absolute z-10 h-16 w-16 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/70 bg-white/20"
+              style={{ left: thumb.x, top: thumb.y }}
+            />
           )}
 
           {joystickMode && you && you.alive && (
@@ -330,6 +354,7 @@ function Lobby({
   onSettings,
   onStart,
   onTv,
+  onTvMode,
 }: {
   view: SessionView;
   solo: boolean;
@@ -342,6 +367,7 @@ function Lobby({
   onSettings: (s: LobbySettings) => void;
   onStart: () => void;
   onTv: () => void;
+  onTvMode: (enabled: boolean) => void;
 }) {
   const s = view.settings;
   const set = (patch: Partial<LobbySettings>) => onSettings({ ...s, ...patch });
@@ -441,6 +467,24 @@ function Lobby({
             Elak
           </Chip>
         </SettingRow>
+        {!solo && (
+          <SettingRow label="TV-läge">
+            <Chip
+              on={!view.tvMode}
+              disabled={!isHost}
+              onClick={() => onTvMode(false)}
+            >
+              Av
+            </Chip>
+            <Chip
+              on={view.tvMode}
+              disabled={!isHost}
+              onClick={() => onTvMode(true)}
+            >
+              Delat TV-läge
+            </Chip>
+          </SettingRow>
+        )}
       </div>
 
       {isHost && (
@@ -448,7 +492,7 @@ function Lobby({
           <button data-testid="start-game" className="btn btn-primary" onClick={onStart}>
             Starta
           </button>
-          {!solo && (
+          {!solo && view.tvMode && (
             <button data-testid="open-tv" className="btn btn-teal" onClick={onTv}>
               Öppna TV-vy
             </button>

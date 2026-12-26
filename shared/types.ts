@@ -44,6 +44,7 @@ export interface PublicPlayer {
   kills: number;
   outside: boolean;
   respawnInMs: number;
+  trailPath: Array<{ x: number; y: number }>;
 }
 
 export interface GameSnapshot {

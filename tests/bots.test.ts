@@ -10,6 +10,7 @@ import {
 } from "../shared/engine";
 import { countOwned } from "../shared/grid";
 import { chooseBotAngle } from "../shared/bots";
+import { circleArenaShape } from "../shared/arena";
 import type { LobbySettings } from "../shared/types";
 
 const settings: LobbySettings = {
@@ -26,7 +27,7 @@ describe("bot AI", () => {
     const game = createGame(
       settings,
       [{ id: 1, name: "Bot", color: "#2ec4b6", isBot: true }],
-      { gridSize: 96, seed: 7 },
+      { gridSize: 96, seed: 7, arenaShape: circleArenaShape(48, 48, 46.4) },
     );
     const angle = chooseBotAngle(game, game.players[0], "normal");
     expect(Number.isFinite(angle)).toBe(true);
@@ -36,7 +37,7 @@ describe("bot AI", () => {
     const game = createGame(
       { ...settings, botDifficulty: "mean" },
       [{ id: 1, name: "Bot", color: "#2ec4b6", isBot: true }],
-      { gridSize: 96, seed: 3 },
+      { gridSize: 96, seed: 3, arenaShape: circleArenaShape(48, 48, 46.4) },
     );
     const before = countOwned(game.territory, 1);
     for (let i = 0; i < 900; i++) tickGame(game);
@@ -52,7 +53,7 @@ describe("bot AI", () => {
         { id: 1, name: "Hunter", color: "#ff4d6d", isBot: true },
         { id: 2, name: "Prey", color: "#3a86ff", isBot: false },
       ],
-      { gridSize: 96, seed: 11 },
+      { gridSize: 96, seed: 11, arenaShape: circleArenaShape(48, 48, 46.4) },
     );
     const prey = game.players[1];
     prey.x = prey.x + 7;
@@ -74,7 +75,7 @@ describe("bot AI", () => {
     const game = createGame(
       settings,
       [{ id: 1, name: "Bot", color: "#2ec4b6", isBot: true }],
-      { gridSize: 96, seed: 8 },
+      { gridSize: 96, seed: 8, arenaShape: circleArenaShape(48, 48, 46.4) },
     );
     const bot = game.players[0];
     const maxDist = playableRadius(game.arenaRadius);
@@ -94,7 +95,7 @@ describe("bot AI", () => {
     const game = createGame(
       settings,
       [{ id: 1, name: "Bot", color: "#2ec4b6", isBot: true }],
-      { gridSize: 96, seed: 5 },
+      { gridSize: 96, seed: 5, arenaShape: circleArenaShape(48, 48, 46.4) },
     );
     const bot = game.players[0];
     bot.angle = 0;

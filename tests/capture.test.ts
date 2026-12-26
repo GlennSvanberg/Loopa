@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createGame, forcePlayer, playableRadius, setPlayerAngle, tickGame } from "../shared/engine";
 import { captureLoop, countOwned, idx, isFourConnected, paintDisk, rasterLine } from "../shared/grid";
+import { circleArenaShape } from "../shared/arena";
 import type { GameState } from "../shared/engine";
 import type { LobbySettings } from "../shared/types";
 
@@ -20,7 +21,7 @@ function makeGame(size = 96): GameState {
       { id: 1, name: "Ada", color: "#ff4d6d", isBot: false },
       { id: 2, name: "Bo", color: "#3a86ff", isBot: false },
     ],
-    { gridSize: size, seed: 9 },
+    { gridSize: size, seed: 9, arenaShape: circleArenaShape(size / 2, size / 2, size / 2 - 1.6) },
   );
 }
 

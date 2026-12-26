@@ -15,6 +15,16 @@ import {
   type IslandScratch,
 } from "./grid";
 import { chooseBotAngle } from "./bots";
+import {
+  clampToPlayableShape,
+  generateArenaShape,
+  isInsidePlayable,
+  outwardNormal,
+  playableBoundaryDistance,
+  randomPointInside,
+  WALL_MARGIN,
+  type ArenaShape,
+} from "./arena";
 import type {
   DeathReason,
   GamePhase,
@@ -34,7 +44,7 @@ export const REFERENCE_GRID = 128;
 export const SELF_TRAIL_GRACE = 22;
 export const HEAD_HIT_RADIUS = 0.82;
 /** Keep the rider visually inside the painted ring while still hugging the wall. */
-export const WALL_MARGIN = 1.15;
+export { WALL_MARGIN };
 export const EDGE_BOOST_RIM_MARGIN = 0.6;
 export const EDGE_BOOST_RAMP_SEC = 2.0;
 export const EDGE_BOOST_DECAY_SEC = 0.75;
@@ -113,6 +123,7 @@ export interface GameState {
   arenaCx: number;
   arenaCy: number;
   arenaRadius: number;
+  arenaShape: ArenaShape;
   arenaCells: number;
   territory: Uint8Array;
   trailOwner: Uint8Array;
@@ -133,6 +144,8 @@ export interface GameState {
 export interface CreateGameOptions {
   gridSize?: number;
   seed?: number;
+  arenaShape?: ArenaShape;
+  previousShape?: ArenaShape | null;
 }
 
 function mulberry32(seed: number): () => number {
@@ -154,14 +167,25 @@ export function createGame(
   const size = options.gridSize ?? ARENA_GRID[settings.arenaSize];
   const arenaCx = size / 2;
   const arenaCy = size / 2;
-  const arenaRadius = size / 2 - 1.6;
+  const nominalRadius = size / 2 - 1.6;
   const rng = mulberry32(options.seed ?? (Date.now() % 1_000_000_007));
+  const arenaShape =
+    options.arenaShape ??
+    generateArenaShape({
+      cx: arenaCx,
+      cy: arenaCy,
+      radius: nominalRadius,
+      rng,
+      previous: options.previousShape,
+    });
+  const arenaRadius = arenaShape.boundRadius;
   const game: GameState = {
     size,
-    arenaCx,
-    arenaCy,
+    arenaCx: arenaShape.cx,
+    arenaCy: arenaShape.cy,
     arenaRadius,
-    arenaCells: countArenaCells(size, arenaCx, arenaCy, arenaRadius),
+    arenaShape,
+    arenaCells: countArenaCells(size, arenaShape),
     territory: new Uint8Array(size * size),
     trailOwner: new Uint8Array(size * size),
     players: [],
@@ -220,9 +244,7 @@ export function createGame(
       spawn.x,
       spawn.y,
       game.homeRadius,
-      game.arenaCx,
-      game.arenaCy,
-      game.arenaRadius,
+      game.arenaShape,
     );
   }
   return game;
@@ -230,22 +252,16 @@ export function createGame(
 
 function pickSpawn(game: GameState, placed: Array<{ x: number; y: number }>): { x: number; y: number } {
   const minDist = game.homeRadius * 3.4;
+  const margin = game.homeRadius + 1.4;
   for (let attempt = 0; attempt < 80; attempt++) {
-    const ang = game.rng() * Math.PI * 2;
-    const rad = game.rng() * (game.arenaRadius - game.homeRadius - 3);
-    const x = game.arenaCx + Math.cos(ang) * rad;
-    const y = game.arenaCy + Math.sin(ang) * rad;
-    if (placed.every((p) => (p.x - x) ** 2 + (p.y - y) ** 2 >= minDist ** 2)) {
-      return { x, y };
+    const point = randomPointInside(game.arenaShape, game.rng, margin);
+    if (placed.every((p) => (p.x - point.x) ** 2 + (p.y - point.y) ** 2 >= minDist ** 2)) {
+      return point;
     }
   }
-  const i = placed.length;
-  const ang = (i / Math.max(1, placed.length + 1)) * Math.PI * 2;
-  const rad = game.arenaRadius * 0.45;
-  return {
-    x: game.arenaCx + Math.cos(ang) * rad,
-    y: game.arenaCy + Math.sin(ang) * rad,
-  };
+  const fallback = randomPointInside(game.arenaShape, game.rng, Math.max(2.2, game.homeRadius * 0.45));
+  if (isInsidePlayable(fallback.x, fallback.y, game.arenaShape)) return fallback;
+  return { x: game.arenaCx, y: game.arenaCy };
 }
 
 export function setPlayerAngle(game: GameState, playerId: number, angle: number): void {
@@ -309,14 +325,11 @@ function updateEdgeBoost(
     p.edgeBoost = 0;
     return;
   }
-  const maxR = playableRadius(game.arenaRadius);
-  const dist = Math.hypot(p.x - game.arenaCx, p.y - game.arenaCy);
   const moved = Math.hypot(p.x - prevX, p.y - prevY);
-  const onRim = dist >= maxR - EDGE_BOOST_RIM_MARGIN;
-  const rx = p.x - game.arenaCx;
-  const ry = p.y - game.arenaCy;
-  const radialMove =
-    dist > 1e-6 ? ((p.x - prevX) * rx + (p.y - prevY) * ry) / dist : 0;
+  const rimDist = playableBoundaryDistance(p.x, p.y, game.arenaShape);
+  const onRim = rimDist <= EDGE_BOOST_RIM_MARGIN;
+  const normal = outwardNormal(p.x, p.y, game.arenaShape);
+  const radialMove = (p.x - prevX) * normal.x + (p.y - prevY) * normal.y;
   const tangentialMove = Math.sqrt(Math.max(0, moved * moved - radialMove * radialMove));
   const gliding = onRim && moved > 0.02 && tangentialMove >= Math.abs(radialMove) * 0.45;
   if (gliding) {
@@ -355,7 +368,7 @@ function movePlayer(game: GameState, p: SimPlayer): void {
 
   for (const [cx, cy] of cells) {
     if (cx < 0 || cy < 0 || cx >= game.size || cy >= game.size) continue;
-    if (!insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius)) {
+    if (!insideArena(game.size, cx, cy, game.arenaShape)) {
       continue;
     }
     const cell = idx(game.size, cx, cy);
@@ -402,22 +415,13 @@ function movePlayer(game: GameState, p: SimPlayer): void {
 }
 
 function clampToPlayable(game: GameState, x: number, y: number): { x: number; y: number } {
-  const dx = x - game.arenaCx;
-  const dy = y - game.arenaCy;
-  const dist = Math.hypot(dx, dy);
-  const maxDist = playableRadius(game.arenaRadius);
-  if (dist <= maxDist || dist === 0) return { x, y };
-  const scale = maxDist / dist;
-  return {
-    x: game.arenaCx + dx * scale,
-    y: game.arenaCy + dy * scale,
-  };
+  return clampToPlayableShape(x, y, game.arenaShape);
 }
 
 function snapCellInsideArena(game: GameState, x: number, y: number): [number, number] | null {
   let cx = Math.max(0, Math.min(game.size - 1, x));
   let cy = Math.max(0, Math.min(game.size - 1, y));
-  if (insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius)) {
+  if (insideArena(game.size, cx, cy, game.arenaShape)) {
     return [cx, cy];
   }
   for (let i = 0; i < 10; i++) {
@@ -427,7 +431,7 @@ function snapCellInsideArena(game: GameState, x: number, y: number): [number, nu
     else cy += Math.sign(towardY) || 0;
     cx = Math.max(0, Math.min(game.size - 1, cx));
     cy = Math.max(0, Math.min(game.size - 1, cy));
-    if (insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius)) {
+    if (insideArena(game.size, cx, cy, game.arenaShape)) {
       return [cx, cy];
     }
   }
@@ -487,7 +491,7 @@ function paintTrailBridge(game: GameState, p: SimPlayer, fromCell: number, toCel
   if (Math.abs(ax - bx) + Math.abs(ay - by) <= 1) return;
   const bridge = rasterLine(ax, ay, bx, by);
   for (const [cx, cy] of bridge) {
-    if (!insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius)) continue;
+    if (!insideArena(game.size, cx, cy, game.arenaShape)) continue;
     const cell = idx(game.size, cx, cy);
     if (game.territory[cell] === p.id) continue;
     if (game.trailOwner[cell] !== p.id) {
@@ -555,7 +559,7 @@ function paintOwnedBridge(game: GameState, owner: number, fromCell: number, toCe
   if (Math.abs(ax - bx) + Math.abs(ay - by) <= 1) return;
   const bridge = rasterLine(ax, ay, bx, by);
   for (const [cx, cy] of bridge) {
-    if (!insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius)) continue;
+    if (!insideArena(game.size, cx, cy, game.arenaShape)) continue;
     game.territory[idx(game.size, cx, cy)] = owner;
   }
 }
@@ -610,9 +614,7 @@ function inheritCutTerritory(game: GameState, killer: SimPlayer, victim: SimPlay
     game.size,
     killerSlot,
     captureTrail,
-    game.arenaCx,
-    game.arenaCy,
-    game.arenaRadius,
+    game.arenaShape,
   );
   killer.trail = [];
   killer.trailPath = [];
@@ -669,7 +671,7 @@ function connectOwnedComponents(game: GameState, owner: number): void {
     while (walk !== parent[walk]) {
       const x = walk % game.size;
       const y = Math.floor(walk / game.size);
-      if (insideArena(game.size, x, y, game.arenaCx, game.arenaCy, game.arenaRadius)) {
+      if (insideArena(game.size, x, y, game.arenaShape)) {
         game.territory[walk] = owner;
         if (game.trailOwner[walk] === owner) game.trailOwner[walk] = 0;
       }
@@ -821,9 +823,7 @@ function closeLoop(game: GameState, p: SimPlayer): void {
     game.size,
     p.id,
     p.trail,
-    game.arenaCx,
-    game.arenaCy,
-    game.arenaRadius,
+    game.arenaShape,
   );
   p.trail = [];
   p.trailPath = [];
@@ -914,9 +914,7 @@ function respawn(game: GameState, p: SimPlayer): void {
     spawn.x,
     spawn.y,
     game.homeRadius,
-    game.arenaCx,
-    game.arenaCy,
-    game.arenaRadius,
+    game.arenaShape,
   );
   game.territoryVersion++;
   enforceSingleIslands(game, p.id);
@@ -990,6 +988,7 @@ export function snapshotGame(game: GameState): GameSnapshot {
     arenaCx: game.arenaCx,
     arenaCy: game.arenaCy,
     arenaRadius: game.arenaRadius,
+    arenaShape: game.arenaShape,
     territoryVersion: game.territoryVersion,
     territory: game.territory,
     trailOwner: game.trailOwner,

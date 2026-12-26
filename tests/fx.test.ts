@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { noteGameplay, stepFx, type Particle } from "../src/render";
+import { circleArenaShape } from "../shared/arena";
 import type { GameSnapshot, PublicPlayer } from "../shared/types";
 
 function player(partial: Partial<PublicPlayer> & Pick<PublicPlayer, "id" | "pct">): PublicPlayer {
@@ -32,6 +33,7 @@ function snap(tick: number, players: PublicPlayer[], killFeed: GameSnapshot["kil
     arenaCx: 16,
     arenaCy: 16,
     arenaRadius: 14,
+    arenaShape: circleArenaShape(16, 16, 14),
     territoryVersion: tick,
     territory: new Uint8Array(32 * 32),
     trailOwner: new Uint8Array(32 * 32),

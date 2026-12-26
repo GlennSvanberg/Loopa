@@ -43,6 +43,7 @@ export class GameRoom extends DurableObject<Env> {
   private players: LobbyPlayer[] = [];
   private phase: "lobby" | "playing" | "ended" = "lobby";
   private game: GameState | null = null;
+  private lastArenaShape: GameState["arenaShape"] | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastTerritoryVersion = -1;
   private sessions = new Map<WebSocket, Session>();
@@ -218,7 +219,8 @@ export class GameRoom extends DurableObject<Env> {
       });
     }
     if (roster.length === 0) return;
-    this.game = createGame(this.settings, roster);
+    this.game = createGame(this.settings, roster, { previousShape: this.lastArenaShape });
+    this.lastArenaShape = this.game.arenaShape;
     this.phase = "playing";
     this.lastTerritoryVersion = -1;
     this.broadcastLobby();
@@ -279,6 +281,7 @@ export class GameRoom extends DurableObject<Env> {
       arenaCx: snap.arenaCx,
       arenaCy: snap.arenaCy,
       arenaRadius: snap.arenaRadius,
+      arenaShape: snap.arenaShape,
       territoryVersion: snap.territoryVersion,
       territoryRle: includeGrid ? encodeRle(snap.territory) : undefined,
       trailRle: encodeRle(snap.trailOwner),

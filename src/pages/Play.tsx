@@ -148,7 +148,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
         if (overview) {
           camRef.current.x = snap.arenaCx;
           camRef.current.y = snap.arenaCy;
-          const fit = Math.min(rect.width, rect.height) / (snap.arenaRadius * 2.35);
+          const fit = Math.min(rect.width, rect.height) / ((snap.arenaShape?.boundRadius ?? snap.arenaRadius) * 2.35);
           camRef.current.zoom = fit;
         } else if (you) {
           followCamera(

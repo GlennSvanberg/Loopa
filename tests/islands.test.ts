@@ -6,6 +6,7 @@ import {
   tickGame,
 } from "../shared/engine";
 import { countOwned, idx, paintDisk, rasterLine } from "../shared/grid";
+import { circleArenaShape } from "../shared/arena";
 import type { GameState } from "../shared/engine";
 import type { LobbySettings } from "../shared/types";
 
@@ -25,7 +26,11 @@ function makeGame(size = 96, rosterSize = 2): GameState {
     { id: 3, name: "Cy", color: "#7bd389", isBot: false },
     { id: 4, name: "Dee", color: "#ffe14a", isBot: false },
   ].slice(0, rosterSize);
-  return createGame(settings, roster, { gridSize: size, seed: 9 });
+  return createGame(settings, roster, {
+    gridSize: size,
+    seed: 9,
+    arenaShape: circleArenaShape(size / 2, size / 2, size / 2 - 1.6),
+  });
 }
 
 function countComponents(game: GameState, owner: number): number[] {
@@ -373,7 +378,7 @@ describe("single-island territory", () => {
         { id: 3, name: "C", color: "#7bd389", isBot: true },
         { id: 4, name: "D", color: "#ffe14a", isBot: true },
       ],
-      { gridSize: 96, seed: 21 },
+      { gridSize: 96, seed: 21, arenaShape: circleArenaShape(48, 48, 46.4) },
     );
 
     for (let t = 0; t < 900; t++) {

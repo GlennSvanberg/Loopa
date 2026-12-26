@@ -1,4 +1,5 @@
 import { createGame, setPlayerAngle, snapshotGame, tickGame, TICK_DT } from "../shared/engine";
+import { hudSignature, type RenderBuffer } from "./interpolate";
 import { decodeRle } from "../shared/grid";
 import { httpUrlFromBase, wsUrlFromBase, type ClientMessage, type LobbyPlayer, type ServerMessage } from "../shared/protocol";
 import {
@@ -34,10 +35,13 @@ export function wsBase(): string | null {
 
 export class LocalSession {
   view: SessionView;
+  render: RenderBuffer = { prev: null, curr: null, arrivedAt: 0 };
   private listeners = new Set<Listener>();
   private game: ReturnType<typeof createGame> | null = null;
   private timer: number | null = null;
   private angle: number | null = null;
+  private lastHudKey = "";
+  private lastHudAt = 0;
 
   constructor(name: string, color: string, settings: LobbySettings) {
     this.view = {
@@ -62,7 +66,7 @@ export class LocalSession {
 
   updateSettings(settings: LobbySettings) {
     this.view.settings = { ...settings };
-    this.emit();
+    this.emit(true);
   }
 
   start() {
@@ -84,15 +88,16 @@ export class LocalSession {
     }
     this.game = createGame(this.view.settings, roster);
     this.view.phase = "playing";
-    this.view.snapshot = snapshotGame(this.game);
+    this.pushSnapshot(snapshotGame(this.game));
     this.loop();
-    this.emit();
+    this.emit(true);
   }
 
   rematch() {
     this.stopLoop();
     this.view.phase = "lobby";
     this.view.snapshot = null;
+    this.render = { prev: null, curr: null, arrivedAt: 0 };
     this.start();
   }
 
@@ -110,10 +115,19 @@ export class LocalSession {
       if (!this.game) return;
       if (this.angle !== null) setPlayerAngle(this.game, 1, this.angle);
       tickGame(this.game);
-      this.view.snapshot = snapshotGame(this.game);
+      this.pushSnapshot(snapshotGame(this.game));
       this.view.phase = this.game.phase;
-      this.emit();
+      this.emit(this.game.phase !== "playing");
     }, TICK_DT * 1000);
+  }
+
+  private pushSnapshot(snapshot: GameSnapshot) {
+    this.render = {
+      prev: this.render.curr,
+      curr: snapshot,
+      arrivedAt: performance.now(),
+    };
+    this.view.snapshot = snapshot;
   }
 
   private stopLoop() {
@@ -123,14 +137,22 @@ export class LocalSession {
     }
   }
 
-  private emit() {
+  private emit(force = false) {
+    const key = hudSignature(this.view);
+    const now = performance.now();
+    if (!force && key === this.lastHudKey && now - this.lastHudAt < 220) return;
+    this.lastHudKey = key;
+    this.lastHudAt = now;
     for (const fn of this.listeners) fn({ ...this.view, lobbyPlayers: [...this.view.lobbyPlayers] });
   }
 }
 
 export class NetSession {
   view: SessionView;
+  render: RenderBuffer = { prev: null, curr: null, arrivedAt: 0 };
   private listeners = new Set<Listener>();
+  private lastHudKey = "";
+  private lastHudAt = 0;
   private ws: WebSocket | null = null;
   private territory: Uint8Array = new Uint8Array();
   private trails: Uint8Array = new Uint8Array();
@@ -179,12 +201,12 @@ export class NetSession {
     };
     this.ws.onerror = () => {
       this.view.error = "Kunde inte ansluta till servern.";
-      this.emit();
+      this.emit(true);
     };
     this.ws.onclose = () => {
       if (!this.view.error) {
         this.view.error = "Anslutningen bröts.";
-        this.emit();
+        this.emit(true);
       }
     };
   }
@@ -235,7 +257,10 @@ export class NetSession {
       this.view.phase = msg.phase;
       this.view.settings = msg.settings;
       this.view.lobbyPlayers = msg.players;
-      if (msg.phase === "lobby") this.view.snapshot = null;
+      if (msg.phase === "lobby") {
+        this.view.snapshot = null;
+        this.render = { prev: null, curr: null, arrivedAt: 0 };
+      }
     } else if (msg.type === "state") {
       const len = msg.gridSize * msg.gridSize;
       if (msg.territoryRle) this.territory = decodeRle(msg.territoryRle, len);
@@ -244,7 +269,7 @@ export class NetSession {
       if (this.trails.length !== len) this.trails = new Uint8Array(len);
       this.view.phase = msg.phase;
       this.view.settings = msg.settings;
-      this.view.snapshot = {
+      const snapshot = {
         tick: msg.tick,
         phase: msg.phase,
         timeLeftMs: msg.timeLeftMs,
@@ -260,13 +285,24 @@ export class NetSession {
         winnerIds: msg.winnerIds,
         settings: msg.settings,
       };
+      this.render = {
+        prev: this.render.curr,
+        curr: snapshot,
+        arrivedAt: performance.now(),
+      };
+      this.view.snapshot = snapshot;
     } else if (msg.type === "error") {
       this.view.error = msg.message;
     }
-    this.emit();
+    this.emit(msg.type !== "state" || msg.phase !== "playing");
   }
 
-  private emit() {
+  private emit(force = false) {
+    const key = hudSignature(this.view);
+    const now = performance.now();
+    if (!force && key === this.lastHudKey && now - this.lastHudAt < 220) return;
+    this.lastHudKey = key;
+    this.lastHudAt = now;
     for (const fn of this.listeners) fn({ ...this.view });
   }
 }

@@ -28,7 +28,10 @@ interface VisualPlayer {
 const COLOR_CACHE = new Map<number, string>();
 const visualPlayers = new Map<number, VisualPlayer>();
 const contourCache = new Map<string, Point[][]>();
+const pathCache = new Map<string, Path2D>();
 let cachedTerritoryVersion = -1;
+let cachedGridPath: Path2D | null = null;
+let cachedGridSize = -1;
 let pulse = 0;
 let lastPulseVersion = -1;
 const lastPct = new Map<number, number>();
@@ -70,6 +73,7 @@ function lerpAngle(from: number, to: number, t: number): number {
 function contoursFor(snap: GameSnapshot, owner: number): Point[][] {
   if (cachedTerritoryVersion !== snap.territoryVersion) {
     contourCache.clear();
+    pathCache.clear();
     cachedTerritoryVersion = snap.territoryVersion;
   }
   const key = `${snap.territoryVersion}:${owner}:${snap.gridSize}`;
@@ -78,6 +82,36 @@ function contoursFor(snap: GameSnapshot, owner: number): Point[][] {
   const loops = extractOwnerContours(snap.territory, snap.gridSize, owner, { smoothIterations: 3 });
   contourCache.set(key, loops);
   return loops;
+}
+
+function pathFor(snap: GameSnapshot, owner: number): Path2D {
+  if (cachedTerritoryVersion !== snap.territoryVersion) {
+    contourCache.clear();
+    pathCache.clear();
+    cachedTerritoryVersion = snap.territoryVersion;
+  }
+  const key = `${snap.territoryVersion}:${owner}:${snap.gridSize}`;
+  const hit = pathCache.get(key);
+  if (hit) return hit;
+  const loops = contoursFor(snap, owner);
+  const path = new Path2D();
+  if (loops.length > 0) addLoops(path, loops);
+  pathCache.set(key, path);
+  return path;
+}
+
+function gridPath(size: number): Path2D {
+  if (cachedGridPath && cachedGridSize === size) return cachedGridPath;
+  const path = new Path2D();
+  for (let i = 0; i <= size; i += 2) {
+    path.moveTo(i, 0);
+    path.lineTo(i, size);
+    path.moveTo(0, i);
+    path.lineTo(size, i);
+  }
+  cachedGridPath = path;
+  cachedGridSize = size;
+  return path;
 }
 
 function drawSmoothTrail(
@@ -107,8 +141,8 @@ function drawSmoothTrail(
   }
 }
 
-function addLoops(ctx: CanvasRenderingContext2D, loops: Point[][]) {
-  ctx.beginPath();
+function addLoops(ctx: CanvasRenderingContext2D | Path2D, loops: Point[][]) {
+  if ("beginPath" in ctx) ctx.beginPath();
   for (const loop of loops) {
     const pts = loop.length > 1 && Math.hypot(loop[0].x - loop[loop.length - 1].x, loop[0].y - loop[loop.length - 1].y) < 1e-6
       ? loop.slice(0, -1)
@@ -199,49 +233,36 @@ export function drawGame(
 
   ctx.strokeStyle = "rgba(90, 74, 48, 0.07)";
   ctx.lineWidth = 0.035;
-  ctx.beginPath();
-  for (let i = 0; i <= snap.gridSize; i += 2) {
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, snap.gridSize);
-    ctx.moveTo(0, i);
-    ctx.lineTo(snap.gridSize, i);
-  }
-  ctx.stroke();
+  ctx.stroke(gridPath(snap.gridSize));
 
   const owners = [...new Set(snap.players.map((p) => p.id))];
   for (const owner of owners) {
     const player = snap.players.find((p) => p.id === owner);
     if (!player) continue;
-    const loops = contoursFor(snap, owner);
-    if (loops.length === 0) continue;
+    const path = pathFor(snap, owner);
 
     ctx.save();
     ctx.translate(0, 0.22);
-    addLoops(ctx, loops);
     ctx.fillStyle = shade(player.color, -48);
-    ctx.fill("evenodd");
+    ctx.fill(path, "evenodd");
     ctx.restore();
 
-    addLoops(ctx, loops);
     ctx.fillStyle = player.color;
     ctx.globalAlpha = 0.96;
-    ctx.fill("evenodd");
+    ctx.fill(path, "evenodd");
     ctx.globalAlpha = 1;
 
-    addLoops(ctx, loops);
     ctx.strokeStyle = "rgba(255,255,255,0.42)";
     ctx.lineWidth = 0.08;
-    ctx.stroke();
-    addLoops(ctx, loops);
+    ctx.stroke(path);
     ctx.strokeStyle = shade(player.color, -28);
     ctx.lineWidth = 0.045;
-    ctx.stroke();
+    ctx.stroke(path);
 
     if (pulse > 0.04) {
-      addLoops(ctx, loops);
       ctx.strokeStyle = rgba("#ffffff", 0.18 + pulse * 0.45);
       ctx.lineWidth = 0.12 + pulse * 0.18;
-      ctx.stroke();
+      ctx.stroke(path);
     }
   }
 

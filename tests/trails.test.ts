@@ -49,6 +49,21 @@ function placeWithHome(game: GameState, playerId: number, x: number, y: number) 
 }
 
 describe("continuous trail path", () => {
+  it("does not bump territoryVersion while laying trail cells", () => {
+    const game = makeGame();
+    placeWithHome(game, 1, 32, 48);
+    placeWithHome(game, 2, 68, 48);
+    const version = game.territoryVersion;
+    setPlayerAngle(game, 1, 0);
+    for (let i = 0; i < 28; i++) {
+      setPlayerAngle(game, 2, Math.atan2(game.players[1].spawnY - game.players[1].y, game.players[1].spawnX - game.players[1].x));
+      tickGame(game);
+    }
+    expect(game.players[0].outside).toBe(true);
+    expect(game.players[0].trail.length).toBeGreaterThan(3);
+    expect(game.territoryVersion).toBe(version);
+  });
+
   it("records world-space points while a player is outside home", () => {
     const game = makeGame();
     placeWithHome(game, 1, 32, 48);

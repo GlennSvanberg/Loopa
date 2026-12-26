@@ -319,7 +319,6 @@ function movePlayer(game: GameState, p: SimPlayer): void {
       if (game.trailOwner[cell] !== p.id) {
         game.trailOwner[cell] = p.id;
         p.trail.push(cell);
-        game.territoryVersion++;
       }
     } else if (p.outside && p.trail.length > 0) {
       closeLoop(game, p);

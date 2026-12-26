@@ -14,6 +14,11 @@ async function fillName(page: Page, name: string) {
 }
 
 test("home and solo modes render", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Loopa" })).toBeVisible();
   await shot(page, "loopa-home.png");
@@ -49,6 +54,10 @@ test("home and solo modes render", async ({ page }) => {
   }
   await shot(page, "loopa-gameplay-desktop.png");
   await shot(page, "loopa-v3-curved-desktop.png");
+  const framesBefore = await page.evaluate(() => window.__loopa?.frames ?? 0);
+  await page.waitForTimeout(1000);
+  const framesAfter = await page.evaluate(() => window.__loopa?.frames ?? 0);
+  expect(framesAfter - framesBefore).toBeGreaterThan(40);
 
   await page.evaluate((target) => {
     const snap = window.__loopa?.getSnapshot() as {
@@ -74,9 +83,15 @@ test("home and solo modes render", async ({ page }) => {
   });
   await shot(page, "loopa-gameplay-mobile.png");
   await shot(page, "loopa-v3-curved-mobile.png");
+  expect(errors).toEqual([]);
 });
 
 test("solo mid-loop shows continuous trail", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
   await page.goto("/solo");
   await page.getByRole("button", { name: "0", exact: true }).click();
   await page.getByTestId("start-game").click();
@@ -95,6 +110,21 @@ test("solo mid-loop shows continuous trail", async ({ page }) => {
   }
   await shot(page, "loopa-v2-gameplay-desktop.png");
   await shot(page, "loopa-v3-curved-desktop.png");
+  const versionBefore = await page.evaluate(() => {
+    const snap = window.__loopa?.getSnapshot() as { territoryVersion: number; players: Array<{ outside: boolean }> };
+    return { version: snap.territoryVersion, outside: snap.players[0]?.outside };
+  });
+  await page.waitForTimeout(400);
+  const versionAfter = await page.evaluate(() => {
+    const snap = window.__loopa?.getSnapshot() as { territoryVersion: number };
+    return snap.territoryVersion;
+  });
+  if (versionBefore.outside) expect(versionAfter).toBe(versionBefore.version);
+  const framesBefore = await page.evaluate(() => window.__loopa?.frames ?? 0);
+  await page.waitForTimeout(1000);
+  const framesAfter = await page.evaluate(() => window.__loopa?.frames ?? 0);
+  expect(framesAfter - framesBefore).toBeGreaterThan(40);
+  expect(errors).toEqual([]);
 });
 
 test("solo elimination can start", async ({ page }) => {

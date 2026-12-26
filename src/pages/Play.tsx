@@ -13,6 +13,7 @@ import {
   type Camera,
   type Particle,
 } from "../render";
+import { interpolateSnapshots } from "../interpolate";
 import { LocalSession, NetSession, wsBase, type SessionView } from "../session";
 import { DEFAULT_SETTINGS, PLAYER_COLORS, type LobbySettings } from "../../shared/types";
 import { isValidRoomCode, normalizeRoomCode } from "../../shared/rooms";
@@ -31,6 +32,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
   const [mapOnPhone, setMapOnPhone] = useState(false);
   const [thumb, setThumb] = useState<{ x: number; y: number } | null>(null);
   const sessionRef = useRef<LocalSession | NetSession | null>(null);
+  const viewRef = useRef<SessionView | null>(null);
   const steerRef = useRef(createSteer());
   const camRef = useRef<Camera>({ x: 48, y: 48, zoom: 18 });
   const particlesRef = useRef<Particle[]>([]);
@@ -61,7 +63,10 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
       session.connect();
     }
     sessionRef.current = session;
-    const unsub = session.subscribe(setView);
+    const unsub = session.subscribe((next) => {
+      viewRef.current = next;
+      setView(next);
+    });
     return () => {
       unsub();
       session.dispose();
@@ -97,8 +102,11 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       const canvas = canvasRef.current;
-      const snap = view?.snapshot;
-      if (canvas && snap) {
+      const session = sessionRef.current;
+      const live = viewRef.current;
+      const curr = session?.render.curr ?? live?.snapshot ?? null;
+      if (canvas && curr && live) {
+        const snap = interpolateSnapshots(session?.render.prev ?? null, curr, session?.render.arrivedAt ?? now, now);
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         const rect = canvas.getBoundingClientRect();
         if (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(rect.height * dpr)) {
@@ -108,7 +116,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
         const ctx = canvas.getContext("2d")!;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         const overview = tv || mapOnPhone;
-        const you = snap.players.find((p) => p.id === view.you);
+        const you = snap.players.find((p) => p.id === live.you);
         if (overview) {
           camRef.current.x = snap.arenaCx;
           camRef.current.y = snap.arenaCy;
@@ -123,25 +131,26 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
           );
         }
 
-        if (snap.killFeed.length > lastKills.current) {
-          const k = snap.killFeed[0];
-          const victim = snap.players.find((p) => p.id === k.victimId);
-          burst(particlesRef.current, victim?.x ?? snap.arenaCx, victim?.y ?? snap.arenaCy, victim?.color ?? "#1c1712");
-          if (k.victimId === view.you) {
+        if (curr.killFeed.length > lastKills.current) {
+          const k = curr.killFeed[0];
+          const victim = curr.players.find((p) => p.id === k.victimId);
+          burst(particlesRef.current, victim?.x ?? curr.arenaCx, victim?.y ?? curr.arenaCy, victim?.color ?? "#1c1712");
+          if (k.victimId === live.you) {
             sfx.die();
             navigator.vibrate?.(40);
           } else sfx.kill();
         }
-        lastKills.current = snap.killFeed.length;
+        lastKills.current = curr.killFeed.length;
 
-        if (you && you.pct > lastPct.current + 0.4) {
+        const liveYou = curr.players.find((p) => p.id === live.you);
+        if (liveYou && liveYou.pct > lastPct.current + 0.4) {
           sfx.capture();
           navigator.vibrate?.(18);
         }
-        if (you) lastPct.current = you.pct;
+        if (liveYou) lastPct.current = liveYou.pct;
 
         stepParticles(particlesRef.current, dt);
-        drawGame(ctx, snap, camRef.current, particlesRef.current, view.you, overview);
+        drawGame(ctx, snap, camRef.current, particlesRef.current, live.you, overview);
 
         const youScreen = you
           ? {
@@ -150,21 +159,27 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
             }
           : null;
         const angle = angleFromSteer(steerRef.current, youScreen);
-        if (angle !== null && view.phase === "playing") {
+        if (angle !== null && live.phase === "playing") {
           sessionRef.current?.sendAngle(angle);
         }
 
-        window.__loopa = {
-          getSnapshot: () => snap,
+        const loopa = window.__loopa ?? {
+          getSnapshot: () => curr,
           setAngle: (a: number) => sessionRef.current?.sendAngle(a),
           start: () => sessionRef.current?.start(),
+          frames: 0,
         };
+        loopa.getSnapshot = () => curr;
+        loopa.setAngle = (a: number) => sessionRef.current?.sendAngle(a);
+        loopa.start = () => sessionRef.current?.start();
+        loopa.frames = (loopa.frames ?? 0) + 1;
+        window.__loopa = loopa;
       }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [view, tv, mapOnPhone]);
+  }, [tv, mapOnPhone]);
 
   if (!solo && !wsBase()) {
     return (

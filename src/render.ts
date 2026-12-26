@@ -129,17 +129,38 @@ function pathFor(snap: GameSnapshot, owner: number): Path2D {
   return path;
 }
 
-function gridPath(size: number): Path2D {
-  if (cachedGridPath && cachedGridSize === size) return cachedGridPath;
-  const path = new Path2D();
-  for (let i = 0; i <= size; i += 2) {
-    path.moveTo(i, 0);
-    path.lineTo(i, size);
-    path.moveTo(0, i);
-    path.lineTo(size, i);
+function gridPath(
+  size: number,
+  minX = 0,
+  minY = 0,
+  maxX = size,
+  maxY = size,
+): Path2D {
+  if (
+    cachedGridPath &&
+    cachedGridSize === size &&
+    minX === 0 &&
+    minY === 0 &&
+    maxX === size &&
+    maxY === size
+  ) {
+    return cachedGridPath;
   }
-  cachedGridPath = path;
-  cachedGridSize = size;
+  const path = new Path2D();
+  const startX = Math.floor(minX / 2) * 2;
+  const startY = Math.floor(minY / 2) * 2;
+  for (let x = startX; x <= maxX; x += 2) {
+    path.moveTo(x, minY);
+    path.lineTo(x, maxY);
+  }
+  for (let y = startY; y <= maxY; y += 2) {
+    path.moveTo(minX, y);
+    path.lineTo(maxX, y);
+  }
+  if (minX === 0 && minY === 0 && maxX === size && maxY === size) {
+    cachedGridPath = path;
+    cachedGridSize = size;
+  }
   return path;
 }
 
@@ -274,14 +295,21 @@ export function drawGame(
   ctx.restore();
 
   ctx.save();
-  ctx.clip(outlinePath(shape));
+  const floor = outlinePath(shape);
+  ctx.clip(floor);
 
   ctx.fillStyle = "#f8fafc";
-  ctx.fillRect(0, 0, snap.gridSize, snap.gridSize);
+  ctx.fill(floor);
+  const floorPad = Math.max(2, shape.boundRadius + 2);
+  const floorMinX = Math.min(0, shape.cx - floorPad);
+  const floorMinY = Math.min(0, shape.cy - floorPad);
+  const floorMaxX = Math.max(snap.gridSize, shape.cx + floorPad);
+  const floorMaxY = Math.max(snap.gridSize, shape.cy + floorPad);
+  ctx.fillRect(floorMinX, floorMinY, floorMaxX - floorMinX, floorMaxY - floorMinY);
 
   ctx.strokeStyle = "rgba(90, 74, 48, 0.07)";
   ctx.lineWidth = 0.035;
-  ctx.stroke(gridPath(snap.gridSize));
+  ctx.stroke(gridPath(snap.gridSize, floorMinX, floorMinY, floorMaxX, floorMaxY));
 
   const owners = [...new Set(snap.players.map((p) => p.id))];
   for (const owner of owners) {

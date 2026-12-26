@@ -1,4 +1,6 @@
 export const WALL_MARGIN = 1.15;
+/** Keep the outline at least this far inside the square grid so tips are never clipped. */
+export const ARENA_GRID_INSET = 2;
 
 export const ARENA_SHAPE_KINDS = [
   "circle",
@@ -39,6 +41,7 @@ export interface GenerateArenaShapeOptions {
   rng: () => number;
   kind?: ArenaShapeKind;
   previous?: ArenaShape | null;
+  gridSize?: number;
 }
 
 const TWO_PI = Math.PI * 2;
@@ -108,8 +111,8 @@ function ellipseUnit(theta: number, aspect: number): number {
 }
 
 function capsuleUnit(theta: number, aspect: number): number {
-  const rad = 0.58 + (1 - aspect) * 0.06;
-  const half = Math.max(0.34, 0.92 - rad);
+  const rad = 0.66 + (1 - aspect) * 0.05;
+  const half = Math.max(0.28, 0.9 - rad);
   const dx = Math.cos(theta);
   const dy = Math.sin(theta);
   let lo = 0;
@@ -161,7 +164,7 @@ function unitRadius(shape: ArenaShape, theta: number): number {
     case "kidney":
       return Math.max(
         0.56,
-        1 - shape.pinch * Math.cos(2 * theta) + 0.07 * Math.cos(theta) - 0.045 * Math.cos(3 * theta),
+        1 - shape.pinch * Math.cos(2 * theta) + 0.045 * Math.cos(theta) - 0.03 * Math.cos(3 * theta),
       );
     default:
       return 1;
@@ -176,12 +179,21 @@ export function arenaBoundRadius(shape: ArenaShape): number {
   return shape.boundRadius;
 }
 
-function measureBoundRadius(shape: ArenaShape): number {
+function measureBoundRadius(shape: ArenaShape, samples = 720): number {
   let max = 0;
-  for (let i = 0; i < 180; i++) {
-    max = Math.max(max, radiusAtAngle(shape, (i / 180) * TWO_PI));
+  for (let i = 0; i < samples; i++) {
+    max = Math.max(max, radiusAtAngle(shape, (i / samples) * TWO_PI));
   }
   return max;
+}
+
+export function maxArenaRadiusForGrid(cx: number, cy: number, gridSize: number): number {
+  return Math.min(cx, cy, gridSize - cx, gridSize - cy) - ARENA_GRID_INSET;
+}
+
+function inferGridSize(cx: number, cy: number, gridSize?: number): number {
+  if (gridSize && gridSize > 0) return gridSize;
+  return Math.max(cx, cy) * 2;
 }
 
 function measureArea(shape: ArenaShape): number {
@@ -194,16 +206,21 @@ function measureArea(shape: ArenaShape): number {
   return (sum / samples) * Math.PI;
 }
 
-function normalizeArea(shape: ArenaShape, targetRadius: number): ArenaShape {
+function normalizeArea(shape: ArenaShape, targetRadius: number, gridSize: number): ArenaShape {
   const targetArea = Math.PI * targetRadius * targetRadius * 0.97;
   const area = Math.max(1e-6, measureArea(shape));
   const scale = Math.sqrt(targetArea / area);
   const next = { ...shape, radius: shape.radius * scale, harmonics: [...shape.harmonics] };
   next.boundRadius = measureBoundRadius(next);
-  const maxBound = targetRadius * 1.12;
+  const fitLimit = maxArenaRadiusForGrid(next.cx, next.cy, gridSize);
+  const maxBound = Math.min(targetRadius * 1.12, fitLimit);
   if (next.boundRadius > maxBound) {
     const shrink = maxBound / next.boundRadius;
     next.radius *= shrink;
+    next.boundRadius = measureBoundRadius(next);
+  }
+  if (next.boundRadius > maxBound) {
+    next.radius *= maxBound / next.boundRadius;
     next.boundRadius = measureBoundRadius(next);
   }
   return next;
@@ -220,13 +237,14 @@ function pickKind(rng: () => number, previous?: ArenaShape | null, forced?: Aren
 
 export function generateArenaShape(options: GenerateArenaShapeOptions): ArenaShape {
   const { cx, cy, radius, rng, previous } = options;
+  const gridSize = inferGridSize(cx, cy, options.gridSize);
   for (let attempt = 0; attempt < 16; attempt++) {
     const kind = pickKind(rng, previous, options.kind);
     const seed = Math.floor(rng() * 1_000_000_000);
     const rotation = kind === "circle" ? 0 : rng() * TWO_PI;
     const harmonics: number[] = [];
     if (kind === "blob") {
-      const amps = [0.07, 0.055, 0.04, 0.028];
+      const amps = [0.045, 0.034, 0.024, 0.016];
       for (let i = 0; i < amps.length; i++) {
         harmonics.push(amps[i] * (0.65 + rng() * 0.7), rng() * TWO_PI);
       }
@@ -239,21 +257,21 @@ export function generateArenaShape(options: GenerateArenaShapeOptions): ArenaSha
       boundRadius: radius,
       rotation,
       aspect:
-        kind === "oval" ? 0.7 + rng() * 0.12 : kind === "capsule" ? 0.62 + rng() * 0.1 : 1,
+        kind === "oval" ? 0.78 + rng() * 0.08 : kind === "capsule" ? 0.74 + rng() * 0.08 : 1,
       pinch:
         kind === "clover"
-          ? 0.16 + rng() * 0.05
+          ? 0.11 + rng() * 0.03
           : kind === "star"
-            ? 0.17 + rng() * 0.05
+            ? 0.12 + rng() * 0.03
             : kind === "peanut" || kind === "kidney"
-              ? 0.2 + rng() * 0.06
+              ? 0.13 + rng() * 0.03
               : 0,
       lobes: kind === "clover" ? (rng() < 0.5 ? 4 : 5) : kind === "star" ? 5 : 0,
       roundness: kind === "roundedHex" || kind === "roundedOct" ? 0.22 + rng() * 0.1 : 0.18,
       harmonics,
       seed,
     };
-    const shaped = normalizeArea(raw, radius);
+    const shaped = normalizeArea(raw, radius, gridSize);
     if (!previous || !arenaShapesEqual(shaped, previous)) return shaped;
   }
   return normalizeArea(
@@ -265,6 +283,7 @@ export function generateArenaShape(options: GenerateArenaShapeOptions): ArenaSha
       seed: Math.floor(rng() * 1_000_000_000),
     },
     radius,
+    gridSize,
   );
 }
 

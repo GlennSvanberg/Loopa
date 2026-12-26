@@ -184,6 +184,36 @@ describe("arena shape generation", () => {
     expect(isInsideArena(CX + RADIUS + 0.2, CY, shape)).toBe(false);
     expect(insideArena(SIZE, Math.floor(CX), Math.floor(CY), shape)).toBe(true);
   });
+
+  it("keeps every arena outline strictly inside the grid bounds", () => {
+    const grids = [96, 144, 192];
+    const seeds = [1, 7, 19, 42, 99, 256, 1024, 9001];
+    for (const grid of grids) {
+      const cx = grid / 2;
+      const cy = grid / 2;
+      const radius = grid / 2 - 1.6;
+      for (const kind of ARENA_SHAPE_KINDS) {
+        for (const seed of seeds) {
+          const shape = generateArenaShape({
+            cx,
+            cy,
+            radius,
+            rng: mulberry32(seed + kind.length * 31 + grid),
+            kind,
+            gridSize: grid,
+          });
+          expect(shape.boundRadius).toBeLessThanOrEqual(grid / 2 - 2 + 1e-6);
+          const outline = sampleArenaOutline(shape, 360);
+          for (const p of outline) {
+            expect(p.x).toBeGreaterThanOrEqual(1);
+            expect(p.x).toBeLessThanOrEqual(grid - 2);
+            expect(p.y).toBeGreaterThanOrEqual(1);
+            expect(p.y).toBeLessThanOrEqual(grid - 2);
+          }
+        }
+      }
+    }
+  });
 });
 
 describe("playable masks", () => {

@@ -178,6 +178,7 @@ export function createGame(
       radius: nominalRadius,
       rng,
       previous: options.previousShape,
+      gridSize: size,
     });
   const arenaRadius = arenaShape.boundRadius;
   const game: GameState = {

@@ -118,6 +118,17 @@ describe("territory contours", () => {
     const territory = new Uint8Array(size * size);
     expect(extractOwnerContours(territory, size, 3)).toEqual([]);
   });
+
+  it("keeps a 1-cell bridge visible as one connected contour", () => {
+    const size = 32;
+    const territory = new Uint8Array(size * size);
+    paintRect(territory, size, 1, 4, 12, 12, 20);
+    paintRect(territory, size, 1, 20, 12, 28, 20);
+    for (let x = 12; x < 20; x++) territory[idx(size, x, 16)] = 1;
+    const loops = extractOwnerContours(territory, size, 1, { smoothIterations: 3 });
+    expect(loops.length).toBe(1);
+    expect(loopLength(loops[0])).toBeGreaterThan(40);
+  });
 });
 
 describe("chaikin smoothing", () => {

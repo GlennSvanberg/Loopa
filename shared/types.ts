@@ -45,6 +45,7 @@ export interface PublicPlayer {
   kills: number;
   outside: boolean;
   respawnInMs: number;
+  edgeBoost: number;
   trailPath: Array<{ x: number; y: number }>;
   deathReason: DeathReason | null;
   killedByName: string | null;

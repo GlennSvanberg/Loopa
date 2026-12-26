@@ -32,6 +32,141 @@ export function countOwned(territory: Uint8Array, owner: number): number {
   return n;
 }
 
+export interface IslandScratch {
+  queue: Int32Array;
+  parent: Int32Array;
+  componentOf: Int16Array;
+  sizes: Int32Array;
+  seeds: Int32Array;
+  sumX: Float64Array;
+  sumY: Float64Array;
+}
+
+export function createIslandScratch(cellCount: number): IslandScratch {
+  return {
+    queue: new Int32Array(cellCount),
+    parent: new Int32Array(cellCount),
+    componentOf: new Int16Array(cellCount),
+    sizes: new Int32Array(cellCount),
+    seeds: new Int32Array(cellCount),
+    sumX: new Float64Array(cellCount),
+    sumY: new Float64Array(cellCount),
+  };
+}
+
+/** Labels 4-connected components of `owner`. Component ids are 1..count. */
+export function labelOwnerComponents(
+  territory: Uint8Array,
+  size: number,
+  owner: number,
+  scratch: IslandScratch,
+): number {
+  const { componentOf, queue, sizes, seeds, sumX, sumY } = scratch;
+  componentOf.fill(0);
+  let count = 0;
+  const total = size * size;
+  for (let start = 0; start < total; start++) {
+    if (territory[start] !== owner || componentOf[start] !== 0) continue;
+    count += 1;
+    let qh = 0;
+    let qt = 0;
+    queue[qt++] = start;
+    componentOf[start] = count;
+    let n = 0;
+    let sx = 0;
+    let sy = 0;
+    while (qh < qt) {
+      const cell = queue[qh++];
+      n += 1;
+      const x = cell % size;
+      const y = (cell / size) | 0;
+      sx += x;
+      sy += y;
+      if (x + 1 < size) {
+        const ni = cell + 1;
+        if (componentOf[ni] === 0 && territory[ni] === owner) {
+          componentOf[ni] = count;
+          queue[qt++] = ni;
+        }
+      }
+      if (x > 0) {
+        const ni = cell - 1;
+        if (componentOf[ni] === 0 && territory[ni] === owner) {
+          componentOf[ni] = count;
+          queue[qt++] = ni;
+        }
+      }
+      if (y + 1 < size) {
+        const ni = cell + size;
+        if (componentOf[ni] === 0 && territory[ni] === owner) {
+          componentOf[ni] = count;
+          queue[qt++] = ni;
+        }
+      }
+      if (y > 0) {
+        const ni = cell - size;
+        if (componentOf[ni] === 0 && territory[ni] === owner) {
+          componentOf[ni] = count;
+          queue[qt++] = ni;
+        }
+      }
+    }
+    sizes[count] = n;
+    seeds[count] = start;
+    sumX[count] = sx;
+    sumY[count] = sy;
+  }
+  return count;
+}
+
+export function componentTouchesOwner(
+  territory: Uint8Array,
+  size: number,
+  componentOf: Int16Array,
+  componentId: number,
+  owner: number,
+): boolean {
+  for (let cell = 0; cell < territory.length; cell++) {
+    if (componentOf[cell] !== componentId) continue;
+    const x = cell % size;
+    const y = (cell / size) | 0;
+    if (x + 1 < size && territory[cell + 1] === owner) return true;
+    if (x > 0 && territory[cell - 1] === owner) return true;
+    if (y + 1 < size && territory[cell + size] === owner) return true;
+    if (y > 0 && territory[cell - size] === owner) return true;
+  }
+  return false;
+}
+
+export function recolorComponent(
+  territory: Uint8Array,
+  componentOf: Int16Array,
+  componentId: number,
+  nextOwner: number,
+): void {
+  for (let i = 0; i < territory.length; i++) {
+    if (componentOf[i] === componentId) territory[i] = nextOwner;
+  }
+}
+
+export function cellTouchesComponentOrOwner(
+  size: number,
+  cell: number,
+  componentOf: Int16Array,
+  componentId: number,
+  territory: Uint8Array,
+  owner: number,
+): boolean {
+  const x = cell % size;
+  const y = (cell / size) | 0;
+  const hits = (nx: number, ny: number) => {
+    if (nx < 0 || ny < 0 || nx >= size || ny >= size) return false;
+    const ni = ny * size + nx;
+    return componentOf[ni] === componentId || territory[ni] === owner;
+  };
+  return hits(x, y) || hits(x + 1, y) || hits(x - 1, y) || hits(x, y + 1) || hits(x, y - 1);
+}
+
 export function countArenaCells(
   size: number,
   cx: number,

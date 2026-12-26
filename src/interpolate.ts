@@ -39,6 +39,7 @@ function interpolatePlayer(prev: PublicPlayer | undefined, curr: PublicPlayer, t
     y,
     angle: lerpAngle(prev.angle, curr.angle, Math.min(1, clamped)),
     trailPath,
+    edgeBoost: (prev.edgeBoost ?? 0) + ((curr.edgeBoost ?? 0) - (prev.edgeBoost ?? 0)) * Math.min(1, clamped),
   };
 }
 

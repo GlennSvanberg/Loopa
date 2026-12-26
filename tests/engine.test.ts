@@ -8,6 +8,7 @@ import {
   MAX_TURN_RATE,
   TICK_DT,
   playableRadius,
+  snapshotGame,
   turnRateForSpeed,
 } from "../shared/engine";
 import { countOwned, encodeRle, idx, isFourConnected, paintDisk } from "../shared/grid";
@@ -304,6 +305,124 @@ describe("collisions", () => {
     expect(game.players[0].trail.length).toBe(0);
     expect(countOwned(game.territory, 1)).toBeGreaterThan(before + 20);
     expect(game.territory[idx(game.size, Math.floor(wallX + 5), 55)]).toBe(1);
+  });
+});
+
+describe("edge boost", () => {
+  function rideRim(game: GameState, ticks: number) {
+    const maxDist = playableRadius(game.arenaRadius);
+    for (let i = 0; i < ticks; i++) {
+      const p = game.players[0];
+      const rx = p.x - game.arenaCx;
+      const ry = p.y - game.arenaCy;
+      setPlayerAngle(game, 1, Math.atan2(rx, -ry));
+      steerIdleHome(game, 1);
+      tickGame(game);
+      const dist = Math.hypot(p.x - game.arenaCx, p.y - game.arenaCy);
+      expect(dist).toBeGreaterThan(maxDist - 1.6);
+    }
+  }
+
+  it("ramps speed up to the cap while riding the circular rim", () => {
+    const game = makeGame();
+    placeWithHome(game, 1, 48, 48);
+    placeWithHome(game, 2, 68, 48);
+    const maxDist = playableRadius(game.arenaRadius);
+    forcePlayer(game, 1, game.arenaCx + maxDist - 0.05, game.arenaCy);
+    game.players[0].hasInput = true;
+    game.players[0].angle = Math.PI / 2;
+    game.players[0].targetAngle = Math.PI / 2;
+
+    const early: number[] = [];
+    const late: number[] = [];
+    for (let i = 0; i < 72; i++) {
+      const p = game.players[0];
+      const rx = p.x - game.arenaCx;
+      const ry = p.y - game.arenaCy;
+      setPlayerAngle(game, 1, Math.atan2(rx, -ry));
+      steerIdleHome(game, 1);
+      const x0 = p.x;
+      const y0 = p.y;
+      tickGame(game);
+      const stepped = Math.hypot(p.x - x0, p.y - y0);
+      if (i < 8) early.push(stepped);
+      if (i >= 60) late.push(stepped);
+    }
+
+    const earlyAvg = early.reduce((a, b) => a + b, 0) / early.length;
+    const lateAvg = late.reduce((a, b) => a + b, 0) / late.length;
+    expect(lateAvg).toBeGreaterThan(earlyAvg * 1.45);
+    expect(lateAvg).toBeLessThan(earlyAvg * 1.9);
+    const snap = snapshotGame(game);
+    const me = snap.players.find((p) => p.id === 1)!;
+    expect(me.edgeBoost).toBeGreaterThan(0.9);
+    expect(me.edgeBoost).toBeLessThanOrEqual(1);
+  });
+
+  it("decays boost smoothly after steering inward off the rim", () => {
+    const game = makeGame();
+    placeWithHome(game, 1, 48, 48);
+    placeWithHome(game, 2, 68, 48);
+    const maxDist = playableRadius(game.arenaRadius);
+    forcePlayer(game, 1, game.arenaCx + maxDist - 0.05, game.arenaCy);
+    game.players[0].hasInput = true;
+    rideRim(game, 70);
+
+    const boosted = snapshotGame(game).players.find((p) => p.id === 1)!;
+    expect(boosted.edgeBoost).toBeGreaterThan(0.85);
+
+    const inward: number[] = [];
+    for (let i = 0; i < 18; i++) {
+      const p = game.players[0];
+      setPlayerAngle(game, 1, Math.atan2(game.arenaCy - p.y, game.arenaCx - p.x));
+      steerIdleHome(game, 1);
+      tickGame(game);
+      inward.push(snapshotGame(game).players.find((pl) => pl.id === 1)!.edgeBoost);
+    }
+    expect(inward[0]).toBeGreaterThan(0.4);
+    expect(inward[inward.length - 1]).toBeLessThan(inward[0] - 0.25);
+    for (let i = 1; i < inward.length; i++) {
+      expect(inward[i]).toBeLessThanOrEqual(inward[i - 1] + 1e-6);
+    }
+
+    for (let i = 0; i < 30; i++) {
+      const p = game.players[0];
+      setPlayerAngle(game, 1, Math.atan2(game.arenaCy - p.y, game.arenaCx - p.x));
+      steerIdleHome(game, 1);
+      tickGame(game);
+    }
+    expect(snapshotGame(game).players.find((p) => p.id === 1)!.edgeBoost).toBeLessThan(0.05);
+  });
+
+  it("keeps wall-boost trails 4-connected and captures a boosted loop", () => {
+    const game = makeGame();
+    placeWithHome(game, 1, 28, 48);
+    placeWithHome(game, 2, 68, 48);
+    const before = countOwned(game.territory, 1);
+    const maxDist = playableRadius(game.arenaRadius);
+    forcePlayer(game, 1, game.arenaCx - maxDist + 0.08, game.arenaCy);
+    game.players[0].hasInput = true;
+    game.players[0].angle = -Math.PI / 2;
+    game.players[0].targetAngle = -Math.PI / 2;
+
+    rideRim(game, 50);
+    expect(game.players[0].alive).toBe(true);
+    expect(game.players[0].trail.length).toBeGreaterThan(4);
+    const boostedTrail = game.players[0].trail.map(
+      (cell) => [cell % game.size, Math.floor(cell / game.size)] as [number, number],
+    );
+    expect(isFourConnected(boostedTrail)).toBe(true);
+    expect(snapshotGame(game).players.find((p) => p.id === 1)!.edgeBoost).toBeGreaterThan(0.5);
+
+    const p = game.players[0];
+    drivePath(game, 1, [
+      [p.x, p.y],
+      [28, p.y],
+      [28, 48],
+    ]);
+    expect(game.players[0].alive).toBe(true);
+    expect(game.players[0].trail.length).toBe(0);
+    expect(countOwned(game.territory, 1)).toBeGreaterThan(before + 12);
   });
 });
 

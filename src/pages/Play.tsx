@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ColorPicker } from "../components/ColorPicker";
 import { MuteButton } from "../components/MuteButton";
@@ -6,9 +6,11 @@ import { QrCode } from "../components/QrCode";
 import { sfx } from "../audio";
 import { angleFromSteer, createSteer } from "../input";
 import {
-  burst,
   drawGame,
+  drawMinimap,
   followCamera,
+  noteGameplay,
+  stepFx,
   stepParticles,
   type Camera,
   type Particle,
@@ -28,7 +30,6 @@ function deathReasonText(player: {
 }): string {
   if (player.deathReason === "cut") return `Klippt av ${player.killedByName ?? "någon"}`;
   if (player.deathReason === "self") return "Körde på ditt eget streck";
-  if (player.deathReason === "wall") return "Körde in i väggen";
   if (player.deathReason === "head_on") return "Krockade med en annan spelare";
   if (player.deathReason === "wiped") return "Hela ditt område togs";
   return "Du åkte ut";
@@ -41,7 +42,6 @@ function killFeedText(event: {
 }): string {
   if (event.reason === "cut") return `${event.killerName} klippte ${event.victimName}`;
   if (event.reason === "self") return `${event.victimName} körde på sitt eget streck`;
-  if (event.reason === "wall") return `${event.victimName} körde in i väggen`;
   if (event.reason === "head_on") return `${event.victimName} krockade`;
   if (event.reason === "wiped") return `${event.victimName} förlorade hela området`;
   return `${event.victimName} åkte ut`;
@@ -52,6 +52,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
   const nav = useNavigate();
   const code = rawCode ? normalizeRoomCode(rawCode) : null;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const minimapRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<SessionView | null>(null);
   const [mapOnPhone, setMapOnPhone] = useState(false);
@@ -63,6 +64,8 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
   const particlesRef = useRef<Particle[]>([]);
   const lastKills = useRef(0);
   const lastPct = useRef(0);
+  const fxTick = useRef(-1);
+  const fxPct = useRef(new Map<number, number>());
   const [name, setName] = useState(() => localStorage.getItem("loopa-name") || "Spelare");
   const [color, setColor] = useState(() => localStorage.getItem("loopa-color") || PLAYER_COLORS[0]);
 
@@ -156,10 +159,17 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
           );
         }
 
+        if (curr.tick < fxTick.current) {
+          fxPct.current.clear();
+          fxTick.current = -1;
+        }
+        if (curr.tick !== fxTick.current) {
+          noteGameplay(fxPct.current, curr, particlesRef.current);
+          fxTick.current = curr.tick;
+        }
+
         if (curr.killFeed.length > lastKills.current) {
           const k = curr.killFeed[0];
-          const victim = curr.players.find((p) => p.id === k.victimId);
-          burst(particlesRef.current, victim?.x ?? curr.arenaCx, victim?.y ?? curr.arenaCy, victim?.color ?? "#1c1712");
           if (k.victimId === live.you) {
             sfx.die();
             navigator.vibrate?.(40);
@@ -174,8 +184,12 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
         }
         if (liveYou) lastPct.current = liveYou.pct;
 
+        stepFx(dt);
         stepParticles(particlesRef.current, dt);
         drawGame(ctx, snap, camRef.current, particlesRef.current, live.you, overview);
+        if (minimapRef.current && live.phase === "playing") {
+          drawMinimap(minimapRef.current, snap, live.you);
+        }
 
         const youScreen = you
           ? {
@@ -208,14 +222,14 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
 
   if (!solo && !wsBase()) {
     return (
-      <div className="paper-bg grid min-h-full place-items-center p-6">
+      <div className="arcade-bg grid min-h-full place-items-center p-6">
         <div className="panel p-5 font-extrabold">Multiplayer kräver VITE_WS_URL.</div>
       </div>
     );
   }
 
   if (!view) {
-    return <div className="paper-bg grid min-h-full place-items-center font-extrabold">Laddar…</div>;
+    return <div className="arcade-bg grid min-h-full place-items-center font-extrabold">Laddar…</div>;
   }
 
   const joystickMode = Boolean(view.tvMode && !tv && isPhone() && !mapOnPhone && view.phase !== "lobby");
@@ -228,7 +242,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
 
   return (
     <div
-      className={`paper-bg relative ${view.phase === "lobby" && !tv ? "min-h-full overflow-auto" : "h-full overflow-hidden"}`}
+      className={`arcade-bg relative ${view.phase === "lobby" && !tv ? "min-h-full overflow-auto" : "h-full overflow-hidden"}`}
       data-testid={tv ? "tv-view" : "play-view"}
     >
       {view.phase === "lobby" && !tv && (
@@ -317,7 +331,13 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
           </div>
 
           {!joystickMode && (
-            <Hud view={view} tv={tv} joinUrl={joinUrl} code={code} />
+            <Hud
+              view={view}
+              tv={tv}
+              joinUrl={joinUrl}
+              code={code}
+              minimapRef={minimapRef}
+            />
           )}
 
           {!joystickMode && thumb && (
@@ -360,7 +380,7 @@ export function Play({ solo = false, tv = false }: { solo?: boolean; tv?: boolea
 
           {!joystickMode && you && !you.alive && view.phase === "playing" && (
             <div
-              className="absolute inset-x-4 top-20 z-20 mx-auto max-w-md rounded-2xl border-2 border-[#1c1712] bg-[#fffaf0] p-4 text-center"
+              className="pop-in panel absolute inset-x-4 top-20 z-20 mx-auto max-w-md p-4 text-center"
               data-testid="death-overlay"
             >
               <p className="font-[Outfit] text-2xl font-extrabold">Du åkte ut</p>
@@ -452,7 +472,7 @@ function Lobby({
       <div className="panel p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-sm font-extrabold uppercase tracking-[0.18em] text-[#5c5348]">
+            <p className="text-sm font-extrabold uppercase tracking-[0.18em] text-[#64748b]">
               {solo ? "Solo" : "Rum"}
             </p>
             <h2 className="font-[Outfit] text-4xl font-extrabold">{solo ? "Botmatch" : view.code}</h2>
@@ -460,7 +480,7 @@ function Lobby({
           {!solo && joinUrl && <QrCode value={joinUrl} />}
         </div>
         {!solo && (
-          <p className="mt-2 break-all text-sm font-bold text-[#5c5348]" data-testid="join-url">
+          <p className="mt-2 break-all text-sm font-semibold text-[#64748b]" data-testid="join-url">
             {joinUrl}
           </p>
         )}
@@ -479,7 +499,7 @@ function Lobby({
             .filter((p) => p.role !== "tv")
             .map((p) => (
               <li key={p.id} className="flex items-center gap-2 font-extrabold">
-                <span className="h-4 w-4 rounded-full border-2 border-[#1c1712]" style={{ background: p.color }} />
+                <span className="swatch h-4 w-4 rounded-full" style={{ background: p.color }} />
                 {p.name}
                 {p.id === view.hostId ? " · värd" : ""}
               </li>
@@ -605,11 +625,13 @@ function Hud({
   tv,
   joinUrl,
   code,
+  minimapRef,
 }: {
   view: SessionView;
   tv: boolean;
   joinUrl: string;
   code: string | null;
+  minimapRef: RefObject<HTMLCanvasElement | null>;
 }) {
   const snap = view.snapshot;
   if (!snap) return null;
@@ -617,44 +639,69 @@ function Hud({
     snap.settings.mode === "timed"
       ? `${Math.ceil(snap.timeLeftMs / 1000)}s`
       : `${snap.players.filter((p) => p.alive).length} kvar`;
+  const feed = snap.killFeed
+    .filter((k) => snap.tick - k.tick < 78)
+    .slice(0, 3);
   return (
     <>
-      <div className="hud absolute left-3 top-3 z-10 min-w-40 p-3" data-testid="leaderboard">
-        <p className="text-xs font-extrabold uppercase tracking-widest">Topplista</p>
-        {snap.players.slice(0, tv ? 8 : 5).map((p, i) => (
-          <div key={p.id} className="flex items-center justify-between gap-3 text-sm font-extrabold">
-            <span>
-              {i + 1}. {p.name}
+      <div
+        className="hud pointer-events-none absolute left-2 top-2 z-10 min-w-[7.25rem] px-1.5 py-1"
+        data-testid="leaderboard"
+      >
+        {snap.players.slice(0, tv ? 6 : 5).map((p) => (
+          <div key={p.id} className="flex items-center gap-1 text-[10px] font-extrabold leading-4">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: p.color }} />
+            <span className="min-w-0 flex-1 truncate">{p.name}</span>
+            <span key={`${p.id}-${p.pct.toFixed(0)}`} className="pct-pop tabular-nums text-[#64748b]">
+              {p.pct.toFixed(0)}%
             </span>
-            <span>{p.pct.toFixed(1)}%</span>
           </div>
         ))}
       </div>
-      <div className="hud absolute right-3 top-3 z-10 p-3 text-right" data-testid="timer">
-        <p className="text-xs font-extrabold uppercase tracking-widest">
-          {snap.settings.mode === "timed" ? "Tid" : "Eliminering"}
-        </p>
-        <p className="font-[Outfit] text-3xl font-extrabold">{time}</p>
-        <div className="mt-2">
-          <MuteButton />
-        </div>
+      <div
+        className="hud pointer-events-none absolute right-2 top-2 z-10 flex items-center gap-1 px-1.5 py-0.5"
+        data-testid="timer"
+      >
+        <p className="font-[Outfit] text-sm font-extrabold tabular-nums leading-none">{time}</p>
+        <MuteButton compact />
       </div>
-      {snap.killFeed.length > 0 && (
-        <div className="hud absolute bottom-3 left-3 z-10 max-w-xs p-3" data-testid="kill-feed">
-          {snap.killFeed.slice(0, 4).map((k, i) => (
-            <p key={`${k.tick}-${i}`} className="text-sm font-extrabold">
-              {killFeedText(k)}
-            </p>
-          ))}
+      {feed.length > 0 && (
+        <div
+          className="pointer-events-none absolute bottom-3 left-2 z-10 flex max-w-[min(70vw,16rem)] flex-col gap-1"
+          data-testid="kill-feed"
+        >
+          {feed.map((k, i) => {
+            const age = snap.tick - k.tick;
+            const opacity = Math.max(0.18, 1 - age / 78);
+            return (
+              <p
+                key={`${k.tick}-${i}`}
+                className="hud-toast truncate px-2 py-0.5 text-[10px] font-extrabold leading-4"
+                style={{ opacity }}
+              >
+                {killFeedText(k)}
+              </p>
+            );
+          })}
         </div>
       )}
+      {view.phase === "playing" && (
+        <canvas
+          ref={minimapRef}
+          data-testid="minimap"
+          aria-hidden="true"
+          className={`minimap-frame pointer-events-none absolute z-10 rounded-full ${
+            tv ? "bottom-[8.6rem] right-3 h-[128px] w-[128px]" : "bottom-3 right-3 h-24 w-24 md:h-32 md:w-32"
+          }`}
+        />
+      )}
       {tv && (
-        <div className="hud absolute bottom-3 right-3 z-10 flex items-center gap-3 p-3" data-testid="tv-qr">
+        <div className="hud pointer-events-none absolute bottom-3 right-3 z-10 flex items-center gap-2 px-2 py-1.5" data-testid="tv-qr">
           <div>
-            <p className="text-xs font-extrabold uppercase">Rum</p>
-            <p className="font-[Outfit] text-3xl font-extrabold">{code}</p>
+            <p className="text-[10px] font-extrabold uppercase tracking-wide">Rum</p>
+            <p className="font-[Outfit] text-xl font-extrabold leading-none">{code}</p>
           </div>
-          <QrCode value={joinUrl} size={110} />
+          <QrCode value={joinUrl} size={72} />
         </div>
       )}
     </>
@@ -712,7 +759,7 @@ function JoystickPad({
       <div
         ref={ref}
         data-testid="joystick"
-        className="relative h-64 w-64 rounded-full border-4 border-white/80 bg-black/15 touch-none"
+        className="relative h-64 w-64 touch-none rounded-full border border-white/70 bg-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_16px_40px_rgba(15,23,42,0.18)]"
         onPointerDown={(e) => {
           dragging.current = true;
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -728,7 +775,7 @@ function JoystickPad({
         }}
       >
         <div
-          className="absolute h-24 w-24 rounded-full border-4 border-[#1c1712] bg-white"
+          className="absolute h-24 w-24 rounded-full border border-white/80 bg-gradient-to-b from-white to-slate-100 shadow-[0_12px_24px_rgba(15,23,42,0.2),inset_0_10px_16px_rgba(255,255,255,0.9)]"
           style={{
             left: `calc(50% + ${knob.x * 70}px - 48px)`,
             top: `calc(50% + ${knob.y * 70}px - 48px)`,
@@ -754,8 +801,8 @@ function Podium({
   const snap = view.snapshot!;
   const winners = snap.players.filter((p) => snap.winnerIds.includes(p.id));
   return (
-    <div className="absolute inset-0 z-30 grid place-items-center bg-[#1c1712]/35 p-4" data-testid="podium">
-      <div className="panel w-full max-w-md p-6 text-center">
+    <div className="absolute inset-0 z-30 grid place-items-center bg-slate-900/30 p-4 backdrop-blur-sm" data-testid="podium">
+      <div className="pop-in panel w-full max-w-md p-6 text-center">
         <p className="text-sm font-extrabold uppercase tracking-[0.2em]">Rundan slut</p>
         <h2 className="mt-1 font-[Outfit] text-4xl font-extrabold">
           {winners.map((w) => w.name).join(" & ") || "Ingen"} vann

@@ -117,7 +117,7 @@ describe("territory inheritance on trail cut", () => {
     expect(killerSnap.pct).toBeGreaterThan(0);
   });
 
-  it("clears territory and trail to neutral on wall death", () => {
+  it("keeps territory when a player slides along the arena wall", () => {
     const game = makeGame();
     placeWithHome(game, 1, 48, 48);
     placeWithHome(game, 2, 68, 48);
@@ -125,7 +125,7 @@ describe("territory inheritance on trail cut", () => {
     expect(ownedBefore).toBeGreaterThan(20);
 
     setPlayerAngle(game, 1, Math.PI);
-    for (let i = 0; i < 800; i++) {
+    for (let i = 0; i < 400; i++) {
       setPlayerAngle(
         game,
         2,
@@ -135,12 +135,10 @@ describe("territory inheritance on trail cut", () => {
         ),
       );
       tickGame(game);
-      if (!game.players[0].alive) break;
     }
 
-    expect(game.players[0].alive).toBe(false);
-    expect(game.killFeed.some((k) => k.victimId === 1 && k.reason === "wall")).toBe(true);
-    expect(countOwned(game.territory, 1)).toBe(0);
+    expect(game.players[0].alive).toBe(true);
+    expect(countOwned(game.territory, 1)).toBe(ownedBefore);
     expect(countOwned(game.territory, 2)).toBeGreaterThan(20);
   });
 

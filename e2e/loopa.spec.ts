@@ -22,6 +22,7 @@ test("home and solo modes render", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Loopa" })).toBeVisible();
   await shot(page, "loopa-home.png");
+  await shot(page, "loopa-glossy-home.png");
 
   await fillName(page, "Glenn");
   await page.getByTestId("solo-button").click();
@@ -33,12 +34,16 @@ test("home and solo modes render", async ({ page }) => {
   await page.getByRole("button", { name: "0", exact: true }).click();
   await page.getByTestId("start-game").click();
   await expect(page.getByTestId("game-canvas")).toBeVisible();
+  await page.waitForFunction(() => {
+    const snap = window.__loopa?.getSnapshot() as { players?: unknown[] } | undefined;
+    return Boolean(snap?.players?.length);
+  });
   await page.evaluate(() => window.__loopa?.setAngle(0));
   await page.waitForFunction(() => {
-    const snap = window.__loopa?.getSnapshot() as {
-      players: Array<{ name: string; outside: boolean; trailPath: Array<{ x: number; y: number }> }>;
-    };
-    const me = snap.players.find((p) => p.name === "Glenn") ?? snap.players[0];
+    const snap = window.__loopa?.getSnapshot() as
+      | { players: Array<{ name: string; outside: boolean; trailPath: Array<{ x: number; y: number }> }> }
+      | undefined;
+    const me = snap?.players.find((p) => p.name === "Glenn") ?? snap?.players[0];
     return Boolean(me?.outside && (me.trailPath?.length ?? 0) > 3);
   });
   const home = await page.evaluate(() => {
@@ -52,7 +57,14 @@ test("home and solo modes render", async ({ page }) => {
     await page.evaluate((angle) => window.__loopa?.setAngle(angle), heading);
     await page.waitForTimeout(420);
   }
+  await expect(page.getByTestId("leaderboard")).toBeVisible();
+  await expect(page.getByTestId("timer")).toBeVisible();
+  await expect(page.getByTestId("minimap")).toBeVisible();
+  await expect(page.getByTestId("mute-button")).toBeVisible();
+  await expect(page.getByTestId("timer")).not.toContainText("Ljud på");
   await shot(page, "loopa-gameplay-desktop.png");
+  await shot(page, "loopa-glossy-gameplay-desktop.png");
+  await shot(page, "loopa-hud-minimap-desktop.png");
   await shot(page, "loopa-v3-curved-desktop.png");
   await shot(page, "loopa-v4-trail-desktop.png");
   const framesBefore = await page.evaluate(() => window.__loopa?.frames ?? 0);
@@ -68,14 +80,15 @@ test("home and solo modes render", async ({ page }) => {
     window.__loopa?.setAngle(Math.atan2(target.y - me.y, target.x - me.x));
   }, home);
   await page.waitForFunction(() => {
-    const snap = window.__loopa?.getSnapshot() as {
-      players: Array<{ name: string; outside: boolean; pct: number; alive: boolean }>;
-    };
-    const me = snap.players.find((p) => p.name === "Glenn") ?? snap.players[0];
+    const snap = window.__loopa?.getSnapshot() as
+      | { players: Array<{ name: string; outside: boolean; pct: number; alive: boolean }> }
+      | undefined;
+    const me = snap?.players.find((p) => p.name === "Glenn") ?? snap?.players[0];
     return Boolean(me?.alive && !me.outside);
   }, undefined, { timeout: 8000 });
   await shot(page, "loopa-v3-curved-desktop-closed.png");
   await shot(page, "loopa-v4-capture-desktop.png");
+  await shot(page, "loopa-glossy-capture-desktop.png");
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForFunction(() => {
@@ -83,7 +96,10 @@ test("home and solo modes render", async ({ page }) => {
     const me = snap?.players.find((p) => p.name === "Glenn");
     return Boolean(me?.alive && me.pct > 0);
   });
+  await expect(page.getByTestId("minimap")).toBeVisible();
   await shot(page, "loopa-gameplay-mobile.png");
+  await shot(page, "loopa-glossy-gameplay-mobile.png");
+  await shot(page, "loopa-hud-minimap-mobile.png");
   await shot(page, "loopa-v3-curved-mobile.png");
   await shot(page, "loopa-v4-trail-mobile.png");
   expect(errors).toEqual([]);
@@ -99,12 +115,16 @@ test("solo mid-loop shows continuous trail", async ({ page }) => {
   await page.getByRole("button", { name: "0", exact: true }).click();
   await page.getByTestId("start-game").click();
   await expect(page.getByTestId("game-canvas")).toBeVisible();
+  await page.waitForFunction(() => {
+    const snap = window.__loopa?.getSnapshot() as { players?: unknown[] } | undefined;
+    return Boolean(snap?.players?.length);
+  });
   await page.evaluate(() => window.__loopa?.setAngle(0));
   await page.waitForFunction(() => {
-    const snap = window.__loopa?.getSnapshot() as {
-      players: Array<{ isBot: boolean; outside: boolean; trailPath: Array<{ x: number; y: number }> }>;
-    };
-    const me = snap.players.find((p) => !p.isBot) ?? snap.players[0];
+    const snap = window.__loopa?.getSnapshot() as
+      | { players: Array<{ isBot: boolean; outside: boolean; trailPath: Array<{ x: number; y: number }> }> }
+      | undefined;
+    const me = snap?.players.find((p) => !p.isBot) ?? snap?.players[0];
     return Boolean(me?.outside && (me.trailPath?.length ?? 0) > 4);
   });
   for (const heading of [0.7, 1.5, 2.3, 3.1]) {
@@ -271,6 +291,11 @@ test("normal multiplayer room keeps phone on live arena", async ({ browser }) =>
   await expect(phone.getByTestId("game-canvas")).toBeVisible();
   await expect(phone.getByTestId("joystick-mode")).toHaveCount(0);
   await expect(phone.getByTestId("leaderboard")).toBeVisible();
+  await expect(phone.getByTestId("minimap")).toBeVisible();
+  await phone.waitForFunction(() => {
+    const snap = window.__loopa?.getSnapshot() as { players?: unknown[] } | undefined;
+    return Boolean(snap?.players?.length);
+  });
 
   const before = await phone.evaluate(() => {
     const snap = window.__loopa?.getSnapshot() as { players: Array<{ name: string; x: number; y: number }> };

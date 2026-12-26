@@ -1,6 +1,6 @@
 import { idx, insideArena } from "./grid";
 import type { BotDifficulty } from "./types";
-import type { GameState, SimPlayer } from "./engine";
+import { playableRadius, type GameState, type SimPlayer } from "./engine";
 
 function angDiff(a: number, b: number): number {
   return Math.atan2(Math.sin(a - b), Math.cos(a - b));
@@ -163,26 +163,38 @@ function nearestHomeCell(game: GameState, bot: SimPlayer): { x: number; y: numbe
 }
 
 function wallAvoid(game: GameState, bot: SimPlayer): number | null {
-  const look = Math.max(3.2, 3.2 * (game.size / 128));
+  const maxDist = playableRadius(game.arenaRadius);
+  const fromCenter = Math.hypot(bot.x - game.arenaCx, bot.y - game.arenaCy);
+  const look = Math.max(4.4, 4.4 * (game.size / 128));
   const nx = bot.x + Math.cos(bot.angle) * look;
   const ny = bot.y + Math.sin(bot.angle) * look;
   const dx = nx - game.arenaCx;
   const dy = ny - game.arenaCy;
-  if (dx * dx + dy * dy < (game.arenaRadius - 2.2) ** 2) {
+  const lookDistSq = dx * dx + dy * dy;
+  const hugging = fromCenter > maxDist - 2.6;
+  if (!hugging && lookDistSq < (maxDist - 1.6) ** 2) {
     const cx = Math.floor(nx);
     const cy = Math.floor(ny);
     if (insideArena(game.size, cx, cy, game.arenaCx, game.arenaCy, game.arenaRadius - 1)) {
       return null;
     }
   }
-  return Math.atan2(game.arenaCy - bot.y, game.arenaCx - bot.x);
+  const inward = Math.atan2(game.arenaCy - bot.y, game.arenaCx - bot.x);
+  if (!hugging) return inward;
+  // Slide a little along the rim, then peel inward so bots never pin themselves.
+  const tangent = Math.atan2(bot.y - game.arenaCy, bot.x - game.arenaCx) + Math.PI / 2;
+  const ix = Math.cos(inward);
+  const iy = Math.sin(inward);
+  const tx = Math.cos(tangent);
+  const ty = Math.sin(tangent);
+  return Math.atan2(iy * 0.78 + ty * 0.22, ix * 0.78 + tx * 0.22);
 }
 
 function clampArena(game: GameState, x: number, y: number): { x: number; y: number } {
   const dx = x - game.arenaCx;
   const dy = y - game.arenaCy;
   const d = Math.hypot(dx, dy);
-  const max = game.arenaRadius - 3;
+  const max = playableRadius(game.arenaRadius) - 1.6;
   if (d <= max) return { x, y };
   return {
     x: game.arenaCx + (dx / d) * max,

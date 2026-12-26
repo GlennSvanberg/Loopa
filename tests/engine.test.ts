@@ -7,9 +7,10 @@ import {
   forcePlayer,
   MAX_TURN_RATE,
   TICK_DT,
+  playableRadius,
   turnRateForSpeed,
 } from "../shared/engine";
-import { countOwned, encodeRle, idx, paintDisk } from "../shared/grid";
+import { countOwned, encodeRle, idx, isFourConnected, paintDisk } from "../shared/grid";
 import type { GameState } from "../shared/engine";
 import type { LobbySettings } from "../shared/types";
 
@@ -254,18 +255,55 @@ describe("collisions", () => {
     expect(game.killFeed.some((k) => k.victimId === 1 && k.reason === "self")).toBe(true);
   });
 
-  it("kills a player who hits the arena boundary", () => {
+  it("keeps a player alive when driving straight into the arena wall", () => {
     const game = makeGame();
     placeWithHome(game, 1, 48, 48);
     placeWithHome(game, 2, 68, 48);
     setPlayerAngle(game, 1, Math.PI);
+    const maxDist = playableRadius(game.arenaRadius);
     for (let i = 0; i < 800; i++) {
       steerIdleHome(game, 1);
       tickGame(game);
-      if (!game.players[0].alive) break;
+      const p = game.players[0];
+      const dist = Math.hypot(p.x - game.arenaCx, p.y - game.arenaCy);
+      expect(p.alive).toBe(true);
+      expect(dist).toBeLessThanOrEqual(maxDist + 1e-6);
     }
-    expect(game.players[0].alive).toBe(false);
-    expect(game.killFeed.some((k) => k.victimId === 1 && k.reason === "wall")).toBe(true);
+    const p = game.players[0];
+    expect(p.alive).toBe(true);
+    expect(Math.hypot(p.x - game.arenaCx, p.y - game.arenaCy)).toBeGreaterThan(maxDist - 0.2);
+    expect(p.trail.length).toBeGreaterThan(4);
+    const trailCells = p.trail.map((cell) => [cell % game.size, Math.floor(cell / game.size)] as [number, number]);
+    expect(isFourConnected(trailCells)).toBe(true);
+    for (const [x, y] of trailCells) {
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThan(game.size);
+      expect(y).toBeLessThan(game.size);
+    }
+    expect(game.killFeed.some((k) => k.victimId === 1)).toBe(false);
+  });
+
+  it("turns back from the wall and captures a wall-anchored loop", () => {
+    const game = makeGame();
+    placeWithHome(game, 1, 28, 48);
+    placeWithHome(game, 2, 68, 48);
+    const before = countOwned(game.territory, 1);
+    const maxDist = playableRadius(game.arenaRadius);
+    const wallX = game.arenaCx - maxDist + 0.15;
+
+    driveTo(game, 1, wallX, 48, 900);
+    expect(game.players[0].alive).toBe(true);
+    drivePath(game, 1, [
+      [wallX, 62],
+      [28, 62],
+      [28, 48],
+    ]);
+
+    expect(game.players[0].alive).toBe(true);
+    expect(game.players[0].trail.length).toBe(0);
+    expect(countOwned(game.territory, 1)).toBeGreaterThan(before + 20);
+    expect(game.territory[idx(game.size, Math.floor(wallX + 5), 55)]).toBe(1);
   });
 });
 
@@ -285,14 +323,15 @@ describe("round modes", () => {
 
   it("respawns after death in timed mode", () => {
     const game = makeGame({ mode: "timed", durationSec: 30 });
-    placeWithHome(game, 1, 48, 48);
-    placeWithHome(game, 2, 68, 60);
-    setPlayerAngle(game, 1, Math.PI);
-    for (let i = 0; i < 800; i++) {
-      steerIdleHome(game, 1);
-      tickGame(game);
-      if (!game.players[0].alive) break;
-    }
+    placeWithHome(game, 1, 32, 48);
+    placeWithHome(game, 2, 68, 48);
+    drivePath(game, 1, [
+      [58, 48],
+      [58, 78],
+      [32, 78],
+      [32, 62],
+      [64, 62],
+    ]);
     expect(game.players[0].alive).toBe(false);
     for (let i = 0; i < 90; i++) {
       steerIdleHome(game, 1);
@@ -305,13 +344,14 @@ describe("round modes", () => {
   it("ends elimination when one player remains and does not respawn", () => {
     const game = makeGame({ mode: "elimination", durationSec: 120 });
     placeWithHome(game, 1, 48, 36);
-    placeWithHome(game, 2, 48, 60);
-    setPlayerAngle(game, 2, 0);
-    for (let i = 0; i < 800; i++) {
-      steerIdleHome(game, 2);
-      tickGame(game);
-      if (game.phase === "ended") break;
-    }
+    placeWithHome(game, 2, 32, 60);
+    drivePath(game, 2, [
+      [58, 60],
+      [58, 82],
+      [32, 82],
+      [32, 70],
+      [64, 70],
+    ]);
     expect(game.players[1].alive).toBe(false);
     expect(game.phase).toBe("ended");
     expect(game.winnerIds).toEqual([1]);

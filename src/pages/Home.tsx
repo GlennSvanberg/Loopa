@@ -59,13 +59,13 @@ export function Home() {
   }
 
   return (
-    <div className="paper-bg min-h-full px-4 py-8">
+    <div className="arcade-bg min-h-full px-4 py-8">
       <div className="mx-auto flex max-w-lg flex-col gap-5">
         <div className="flex items-start justify-between">
           <div>
-            <p className="text-sm font-extrabold uppercase tracking-[0.2em] text-[#5c5348]">Arcade</p>
-            <h1 className="font-[Outfit] text-6xl font-extrabold leading-none">Loopa</h1>
-            <p className="mt-2 text-lg font-extrabold">Rita. Stäng. Ta mark.</p>
+            <p className="text-xs font-extrabold uppercase tracking-[0.22em] text-[#64748b]">Arcade</p>
+            <h1 className="font-[Outfit] text-6xl font-extrabold leading-none tracking-tight">Loopa</h1>
+            <p className="mt-2 text-lg font-semibold text-[#334155]">Rita. Stäng. Ta mark.</p>
           </div>
           <MuteButton />
         </div>
@@ -109,7 +109,7 @@ export function Home() {
             </button>
           </div>
           {!multiplayer && (
-            <p className="text-sm font-bold text-[#5c5348]">
+            <p className="text-sm font-semibold text-[#64748b]">
               Solo med botar funkar direkt. Sätt VITE_WS_URL för rum och TV-läge.
             </p>
           )}

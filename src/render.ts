@@ -12,6 +12,23 @@ export interface Particle {
   rot: number;
   w: number;
   h: number;
+  spark?: boolean;
+}
+
+interface FloatLabel {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+}
+
+interface PulseRing {
+  x: number;
+  y: number;
+  life: number;
+  color: string;
+  big: boolean;
 }
 
 export interface Camera {
@@ -35,6 +52,11 @@ let cachedGridSize = -1;
 let pulse = 0;
 let lastPulseVersion = -1;
 const lastPct = new Map<number, number>();
+const floatLabels: FloatLabel[] = [];
+const pulseRings: PulseRing[] = [];
+const shimmerLife = new Map<number, number>();
+let shakeLife = 0;
+const SHAKE_MS = 0.15;
 
 export function colorForOwner(players: PublicPlayer[], owner: number): string {
   if (owner === 0) return "#f6f0e4";
@@ -195,7 +217,10 @@ export function drawGame(
   const width = ctx.canvas.clientWidth || ctx.canvas.width;
   const height = ctx.canvas.clientHeight || ctx.canvas.height;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = "#c9b79a";
+  const sky = ctx.createLinearGradient(0, 0, 0, height);
+  sky.addColorStop(0, "#d9e4f4");
+  sky.addColorStop(1, "#c3d2e8");
+  ctx.fillStyle = sky;
   ctx.fillRect(0, 0, width, height);
 
   if (snap.territoryVersion !== lastPulseVersion) {
@@ -213,13 +238,16 @@ export function drawGame(
   pulse *= 0.86;
 
   const scale = camera.zoom;
+  const shakePx = shakeLife > 0 ? (shakeLife / SHAKE_MS) * 4.2 : 0;
+  const shakeX = shakePx > 0.15 ? Math.sin(performance.now() * 0.085) * shakePx : 0;
+  const shakeY = shakePx > 0.15 ? Math.cos(performance.now() * 0.11) * shakePx : 0;
   ctx.setTransform(
     dpr * scale,
     0,
     0,
     dpr * scale,
-    dpr * (width / 2 - camera.x * scale),
-    dpr * (height / 2 - camera.y * scale),
+    dpr * (width / 2 - camera.x * scale + shakeX),
+    dpr * (height / 2 - camera.y * scale + shakeY),
   );
 
   ctx.save();
@@ -234,7 +262,7 @@ export function drawGame(
   ctx.arc(snap.arenaCx, snap.arenaCy, snap.arenaRadius, 0, Math.PI * 2);
   ctx.clip();
 
-  ctx.fillStyle = "#f7f3ea";
+  ctx.fillStyle = "#f8fafc";
   ctx.fillRect(0, 0, snap.gridSize, snap.gridSize);
 
   ctx.strokeStyle = "rgba(90, 74, 48, 0.07)";
@@ -268,6 +296,13 @@ export function drawGame(
     if (pulse > 0.04) {
       ctx.strokeStyle = rgba("#ffffff", 0.18 + pulse * 0.45);
       ctx.lineWidth = 0.12 + pulse * 0.18;
+      ctx.stroke(path);
+    }
+
+    const shimmer = shimmerLife.get(owner) ?? 0;
+    if (shimmer > 0.04) {
+      ctx.strokeStyle = rgba("#ffffff", 0.25 + shimmer * 0.55);
+      ctx.lineWidth = 0.16 + shimmer * 0.22;
       ctx.stroke(path);
     }
   }
@@ -351,10 +386,21 @@ export function drawGame(
     ctx.fillStyle = p.color;
     roundRectPath(ctx, -1.02, -0.98, 2.04, 1.78, 0.5);
     ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,0.55)";
-    ctx.lineWidth = 0.08;
+    ctx.save();
+    roundRectPath(ctx, -1.02, -0.98, 2.04, 1.78, 0.5);
+    ctx.clip();
+    const gloss = ctx.createLinearGradient(0, -1.05, 0, 0.2);
+    gloss.addColorStop(0, "rgba(255,255,255,0.62)");
+    gloss.addColorStop(0.55, "rgba(255,255,255,0.12)");
+    gloss.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = gloss;
+    ctx.fillRect(-1.1, -1.1, 2.2, 1.15);
+    ctx.restore();
+    ctx.strokeStyle = "rgba(255,255,255,0.72)";
+    ctx.lineWidth = 0.09;
+    roundRectPath(ctx, -1.02, -0.98, 2.04, 1.78, 0.5);
     ctx.stroke();
-    ctx.fillStyle = "rgba(255,255,255,0.28)";
+    ctx.fillStyle = "rgba(255,255,255,0.42)";
     roundRectPath(ctx, -0.72, -0.78, 1.15, 0.42, 0.2);
     ctx.fill();
     ctx.restore();
@@ -362,10 +408,25 @@ export function drawGame(
     if (youId === p.id) {
       ctx.beginPath();
       ctx.arc(p.x, p.y, 1.55 + pulse * 0.35, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(28,23,18,0.55)";
-      ctx.lineWidth = 0.1;
+      ctx.strokeStyle = "rgba(255,255,255,0.9)";
+      ctx.lineWidth = 0.12;
       ctx.stroke();
     }
+  }
+
+  for (const ring of pulseRings) {
+    const t = 1 - ring.life;
+    const radius = 1.1 + t * (ring.big ? 7.2 : 4.6);
+    ctx.beginPath();
+    ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = rgba(ring.color, ring.life * 0.85);
+    ctx.lineWidth = 0.16 + ring.life * 0.22;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(ring.x, ring.y, radius * 0.72, 0, Math.PI * 2);
+    ctx.strokeStyle = rgba("#ffffff", ring.life * 0.7);
+    ctx.lineWidth = 0.08;
+    ctx.stroke();
   }
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -385,39 +446,168 @@ export function drawGame(
     ctx.font = `800 ${fontPx}px Outfit, Nunito, sans-serif`;
     ctx.lineWidth = 5;
     ctx.strokeStyle = "rgba(255,255,255,0.98)";
-    ctx.fillStyle = "#1c1712";
+    ctx.fillStyle = "#0f172a";
     ctx.strokeText(p.name, sx, sy - lift);
     ctx.fillText(p.name, sx, sy - lift);
+  }
+
+  for (const label of floatLabels) {
+    const sx = width / 2 + (label.x - camera.x) * scale + shakeX;
+    const sy = height / 2 + (label.y - camera.y) * scale + shakeY;
+    const rise = (1 - label.life) * 34;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, label.life);
+    ctx.font = "800 15px Outfit, Nunito, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.fillStyle = label.color;
+    ctx.strokeText(label.text, sx, sy - 22 - rise);
+    ctx.fillText(label.text, sx, sy - 22 - rise);
+    ctx.restore();
   }
 
   for (const pt of particles) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, pt.life);
-    ctx.translate(pt.x * scale + width / 2 - camera.x * scale, pt.y * scale + height / 2 - camera.y * scale);
+    ctx.translate(
+      pt.x * scale + width / 2 - camera.x * scale + shakeX,
+      pt.y * scale + height / 2 - camera.y * scale + shakeY,
+    );
     ctx.rotate(pt.rot);
     ctx.fillStyle = pt.color;
-    ctx.fillRect(-pt.w / 2, -pt.h / 2, pt.w, pt.h);
+    if (pt.spark) {
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(1.2, pt.w * 0.45), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.beginPath();
+      ctx.arc(-0.4, -0.4, Math.max(0.5, pt.w * 0.16), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillRect(-pt.w / 2, -pt.h / 2, pt.w, pt.h);
+    }
     ctx.restore();
     ctx.globalAlpha = 1;
   }
+}
+
+function pushCapped(particles: Particle[], particle: Particle) {
+  if (particles.length > 180) particles.shift();
+  particles.push(particle);
 }
 
 export function burst(particles: Particle[], x: number, y: number, color: string) {
   for (let i = 0; i < 28; i++) {
     const a = (Math.PI * 2 * i) / 28 + Math.random() * 0.2;
     const sp = 2.4 + Math.random() * 6.2;
-    particles.push({
+    pushCapped(particles, {
       x,
       y,
       vx: Math.cos(a) * sp,
       vy: Math.sin(a) * sp,
       life: 1,
-      color: i % 3 === 0 ? "#fffaf0" : color,
+      color: i % 3 === 0 ? "#ffffff" : color,
       spin: (Math.random() - 0.5) * 10,
       rot: Math.random() * Math.PI,
       w: 3.2 + Math.random() * 3.4,
       h: 1.6 + Math.random() * 2.2,
     });
+  }
+}
+
+export function sparkBurst(particles: Particle[], x: number, y: number, color: string, count = 22) {
+  for (let i = 0; i < count; i++) {
+    const a = (Math.PI * 2 * i) / count + Math.random() * 0.35;
+    const sp = 3.2 + Math.random() * 7.4;
+    pushCapped(particles, {
+      x,
+      y,
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp - 1.2,
+      life: 1,
+      color: i % 4 === 0 ? "#ffffff" : color,
+      spin: (Math.random() - 0.5) * 8,
+      rot: Math.random() * Math.PI,
+      w: 2.4 + Math.random() * 2.6,
+      h: 2.4,
+      spark: true,
+    });
+  }
+}
+
+function pushLabel(x: number, y: number, text: string, color: string) {
+  if (floatLabels.length > 10) floatLabels.shift();
+  floatLabels.push({ x, y, text, color, life: 1 });
+}
+
+function pushRing(x: number, y: number, color: string, big: boolean) {
+  if (pulseRings.length > 8) pulseRings.shift();
+  pulseRings.push({ x, y, life: 1, color, big });
+}
+
+export function noteGameplay(
+  prevPct: Map<number, number>,
+  snap: GameSnapshot,
+  particles: Particle[],
+): void {
+  const fresh = prevPct.size === 0;
+  const kills = snap.killFeed.filter((k) => k.tick === snap.tick);
+  const cutKillers = new Set(
+    kills.filter((k) => k.reason === "cut" && k.killerId !== null).map((k) => k.killerId as number),
+  );
+
+  for (const p of snap.players) {
+    const before = prevPct.get(p.id);
+    if (!fresh && before !== undefined && p.pct > before + 0.12) {
+      const delta = p.pct - before;
+      if (cutKillers.has(p.id)) {
+        pushLabel(p.x, p.y, `+${delta.toFixed(1)}%`, p.color);
+        pushRing(p.x, p.y, p.color, delta >= 1.5);
+        shimmerLife.set(p.id, 1);
+      } else {
+        pushRing(p.x, p.y, p.color, delta >= 1.5);
+        pushLabel(p.x, p.y, `+${delta.toFixed(1)}%`, p.color);
+        shimmerLife.set(p.id, 1);
+        if (delta >= 1.5) sparkBurst(particles, p.x, p.y, p.color, 18);
+      }
+    }
+    prevPct.set(p.id, p.pct);
+  }
+
+  if (fresh) return;
+  for (const k of kills) {
+    const victim = snap.players.find((p) => p.id === k.victimId);
+    const vx = victim?.x ?? snap.arenaCx;
+    const vy = victim?.y ?? snap.arenaCy;
+    if (k.reason === "cut") {
+      const killer = snap.players.find((p) => p.id === k.killerId);
+      sparkBurst(particles, vx, vy, killer?.color ?? victim?.color ?? "#ffffff", 26);
+      pushLabel(vx, vy, "KLIPPT!", killer?.color ?? "#0f172a");
+      if (killer) shimmerLife.set(killer.id, 1);
+      shakeLife = SHAKE_MS;
+      continue;
+    }
+    burst(particles, vx, vy, victim?.color ?? "#94a3b8");
+    sparkBurst(particles, vx, vy, victim?.color ?? "#94a3b8", 16);
+  }
+}
+
+export function stepFx(dt: number) {
+  shakeLife = Math.max(0, shakeLife - dt);
+  for (const label of floatLabels) label.life -= dt * 1.15;
+  for (let i = floatLabels.length - 1; i >= 0; i--) {
+    if (floatLabels[i].life <= 0) floatLabels.splice(i, 1);
+  }
+  for (const ring of pulseRings) ring.life -= dt * 1.7;
+  for (let i = pulseRings.length - 1; i >= 0; i--) {
+    if (pulseRings[i].life <= 0) pulseRings.splice(i, 1);
+  }
+  for (const [id, life] of shimmerLife) {
+    const next = life - dt * 1.6;
+    if (next <= 0) shimmerLife.delete(id);
+    else shimmerLife.set(id, next);
   }
 }
 
@@ -438,4 +628,135 @@ export function followCamera(camera: Camera, x: number, y: number, zoom: number)
   camera.x += (x - camera.x) * 0.14;
   camera.y += (y - camera.y) * 0.14;
   camera.zoom += (zoom - camera.zoom) * 0.12;
+}
+
+let miniTerritoryVersion = -1;
+let miniGridSize = -1;
+let miniTerritoryCanvas: HTMLCanvasElement | null = null;
+let miniPulse = 0;
+
+function rebuildMinimapTerritory(snap: GameSnapshot): HTMLCanvasElement {
+  const size = snap.gridSize;
+  if (!miniTerritoryCanvas || miniGridSize !== size) {
+    miniTerritoryCanvas = document.createElement("canvas");
+    miniTerritoryCanvas.width = size;
+    miniTerritoryCanvas.height = size;
+    miniGridSize = size;
+  }
+  const ctx = miniTerritoryCanvas.getContext("2d")!;
+  const image = ctx.createImageData(size, size);
+  const data = image.data;
+  const colors = new Map<number, [number, number, number]>();
+  for (const p of snap.players) colors.set(p.id, hexToRgb(p.color));
+
+  for (let i = 0; i < snap.territory.length; i++) {
+    const owner = snap.territory[i];
+    const o = i * 4;
+    if (owner === 0) {
+      data[o] = 248;
+      data[o + 1] = 250;
+      data[o + 2] = 252;
+      data[o + 3] = 255;
+      continue;
+    }
+    const rgb = colors.get(owner) ?? [153, 153, 153];
+    data[o] = rgb[0];
+    data[o + 1] = rgb[1];
+    data[o + 2] = rgb[2];
+    data[o + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+  miniTerritoryVersion = snap.territoryVersion;
+  return miniTerritoryCanvas;
+}
+
+function minimapTerritoryLayer(snap: GameSnapshot): HTMLCanvasElement {
+  if (
+    miniTerritoryCanvas &&
+    miniTerritoryVersion === snap.territoryVersion &&
+    miniGridSize === snap.gridSize
+  ) {
+    return miniTerritoryCanvas;
+  }
+  return rebuildMinimapTerritory(snap);
+}
+
+export function drawMinimap(
+  canvas: HTMLCanvasElement,
+  snap: GameSnapshot,
+  youId: number | null,
+) {
+  const css = canvas.clientWidth || 96;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const px = Math.max(1, Math.floor(css * dpr));
+  if (canvas.width !== px || canvas.height !== px) {
+    canvas.width = px;
+    canvas.height = px;
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, css, css);
+
+  const pad = 3;
+  const radius = css / 2 - pad;
+  const cx = css / 2;
+  const cy = css / 2;
+  const scale = (radius * 2) / (snap.arenaRadius * 2.08);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.clip();
+
+  ctx.fillStyle = "#dbe4f0";
+  ctx.fillRect(0, 0, css, css);
+
+  const layer = minimapTerritoryLayer(snap);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(
+    layer,
+    cx - snap.arenaCx * scale,
+    cy - snap.arenaCy * scale,
+    snap.gridSize * scale,
+    snap.gridSize * scale,
+  );
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, snap.arenaRadius * scale, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(42, 36, 28, 0.7)";
+  ctx.lineWidth = 1.15;
+  ctx.stroke();
+
+  miniPulse = (miniPulse + 0.08) % (Math.PI * 2);
+  const pulse = 0.55 + Math.sin(miniPulse) * 0.45;
+
+  for (const p of snap.players) {
+    if (!p.alive) continue;
+    const x = cx + (p.x - snap.arenaCx) * scale;
+    const y = cy + (p.y - snap.arenaCy) * scale;
+    const mine = youId === p.id;
+    ctx.beginPath();
+    ctx.arc(x, y, mine ? 3.3 : 2.35, 0, Math.PI * 2);
+    ctx.fillStyle = p.color;
+    ctx.fill();
+    if (mine) {
+      ctx.beginPath();
+      ctx.arc(x, y, 4.6 + pulse * 0.7, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255,255,255,0.95)";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = "rgba(28,23,18,0.45)";
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(28, 23, 18, 0.38)";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
 }

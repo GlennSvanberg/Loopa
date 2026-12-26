@@ -15,12 +15,9 @@ export function ColorPicker({
           type="button"
           aria-label={color}
           onClick={() => onChange(color)}
-          className="h-9 w-9 rounded-full border-2 border-[#1c1712]"
-          style={{
-            background: color,
-            outline: value === color ? "3px solid #1c1712" : "none",
-            outlineOffset: 2,
-          }}
+          data-on={value === color}
+          className="swatch h-9 w-9 rounded-full"
+          style={{ background: color }}
         />
       ))}
     </div>

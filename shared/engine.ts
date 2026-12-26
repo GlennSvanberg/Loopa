@@ -453,18 +453,6 @@ function closeLoop(game: GameState, p: SimPlayer): void {
 
   for (const other of game.players) {
     if (other.id === p.id || !other.alive) continue;
-    other.trail = other.trail.filter((cell) => {
-      if (game.territory[cell] === p.id) {
-        if (game.trailOwner[cell] === other.id) game.trailOwner[cell] = 0;
-        return false;
-      }
-      return true;
-    });
-    if (other.trail.length === 0) other.trailPath = [];
-  }
-
-  for (const other of game.players) {
-    if (other.id === p.id || !other.alive) continue;
     if (countOwned(game.territory, other.id) === 0) {
       killPlayer(game, other, p.id, "wiped");
     }
